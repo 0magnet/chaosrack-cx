@@ -15,6 +15,7 @@ import "trail"
 import "segment"
 import "takens"
 import "microphone"
+import "storage"
 
 var trailCapacity i32 = 3000
 var micSampleCount i32 = 2048
@@ -298,6 +299,9 @@ func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f6
 		lastY = f64.f32(py)
 	} else if action == glfw.Release {
 		dragging = false
+		if dragKnob >= 0 {
+			settingsSave()
+		}
 		dragKnob = -1
 		panelChanged = true
 	}
@@ -325,6 +329,62 @@ func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY
 	}
 	yaw = yaw + dx*0.01
 	pitch = f32.max(-1.5, f32.min(1.5, pitch+dy*0.01))
+}
+
+// settingsKey is the key of localStorage the settings are kept under.
+const settingsKey str = "chaosrack-cx.settings"
+
+// settingsVersion is the first number of the kept settings. Settings of
+// another version, or of another number of knobs, are not read.
+const settingsVersion i32 = 1
+
+// settingsNow is the settings as numbers: the version, the model, the model
+// M and P go back to, then the value of every knob of every model in the
+// catalog's order.
+func settingsNow() (values []f32) { global model, pictureModel
+	values = append(values, i32.f32(settingsVersion))
+	values = append(values, i32.f32(model))
+	values = append(values, i32.f32(pictureModel))
+	for m := 0; m < catalog.Count; m++ {
+		for i := 0; i < catalog.ParamCount(m); i++ {
+			values = append(values, catalog.ParamValue(m, i))
+		}
+	}
+}
+
+// settingsSave keeps the settings in localStorage.
+func settingsSave() {
+	var ok bool = storage.Save(settingsKey, settingsNow())
+}
+
+// settingsLoad sets the knobs as localStorage keeps them and picks the
+// model kept, or the one M goes back to where that model needs the
+// microphone, which the page asks for only after a key or a click.
+func settingsLoad() { global pictureModel
+	var values []f32
+	var ok bool
+	values, ok = storage.Load(settingsKey)
+	if !ok || len(values) != len(settingsNow()) || f32.i32(values[0]) != settingsVersion {
+		return
+	}
+	var at i32 = 3
+	for m := 0; m < catalog.Count; m++ {
+		for i := 0; i < catalog.ParamCount(m); i++ {
+			catalog.ParamSet(m, i, values[at])
+			at = at + 1
+		}
+	}
+	var kept i32 = f32.i32(values[1])
+	pictureModel = f32.i32(values[2])
+	if pictureModel < 0 || pictureModel >= catalog.Count || catalog.Audio(pictureModel) {
+		pictureModel = catalog.Lorenz
+	}
+	if catalog.Audio(kept) {
+		kept = pictureModel
+	}
+	if kept >= 0 && kept < catalog.Count && !catalog.Audio(kept) {
+		modelSelect(kept)
+	}
 }
 
 // mapRestart starts the orbit of the map drawn again from its seed with no
@@ -366,6 +426,7 @@ func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ,
 	fitNext = 300
 	audioFitPending = true
 	panelChanged = true
+	settingsSave()
 }
 
 // Keys: 1 to 6 pick a flow or a map, M the Takens embedding and P the polar
@@ -697,6 +758,7 @@ func main() { global window, windowWidth, windowHeight, ringProgram, embedProgra
 	stateX, stateY, stateZ = flow.Start(model)
 	ring = trail.RingMake(trailCapacity)
 	mapRing = trail.RingMake(mapCapacity)
+	settingsLoad()
 
 	gl.Enable(gl.BLEND)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)

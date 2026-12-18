@@ -23,6 +23,12 @@ Models of [chaosrack](https://github.com/0magnet/chaosrack) in
 - `microphone` reads the microphone of the page through `sys/js`:
   getUserMedia and an AnalyserNode whose time domain data is each frame's
   samples as `[]f32`.
+- `storage` keeps lists of numbers in the page's localStorage through
+  `sys/js` as JSON arrays. The program keeps the model and every knob under
+  `chaosrack-cx.settings` when a model is picked or a knob let go, and sets
+  them again when it starts. A model of the microphone is not picked again
+  at the start, since the page asks for the microphone only after a key or a
+  click.
 - `takens` is the CPU's part of the delay embeddings of those samples, the
   point (s(t), s(t - delay), s(t - 2 delay)), and of their polar form, which
   bends the length of each point by one of chaosrack's four radius maps and
@@ -56,6 +62,8 @@ pick `chaosrack` from the Games group of the example list and press Run.
   the map. A microphone is one channel, so chaosrack's Stereo embedding is
   not here.
 - R clears the trail.
+- The model and the knobs are kept in the page's localStorage and set
+  again on the next run.
 
 The playground keeps a copy in `examples/games/chaosrack`. It needs the cx of
 the playground, which is built for js/wasm with the `cxfx` tag and runs
