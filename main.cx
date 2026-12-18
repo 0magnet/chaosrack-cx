@@ -1,13 +1,13 @@
-// chaosrack-cx is the flows of chaosrack in CX: a ring trail of the
-// attractor drawn as a LINE_STRIP through a GLSL colormap, turned by
-// dragging, with knobs for sigma, rho, beta and the Takens delay. Keys 1 to
-// 4 pick Lorenz, Rössler, Thomas or Aizawa. M swaps to a Takens embedding
-// of the live microphone, R clears the trail.
+// chaosrack-cx is models of chaosrack in CX: the Lorenz, Rössler, Thomas and
+// Aizawa flows as a ring trail drawn as a LINE_STRIP through a GLSL
+// colormap, and the Takens embedding of the microphone. A row of buttons
+// picks the model and a row of knobs turns its parameters. Dragging the
+// picture turns it.
 package main
 
 import "sys/gl"
 import "sys/glfw"
-import "lorenz"
+import "catalog"
 import "flow"
 import "trail"
 import "segment"
@@ -39,29 +39,39 @@ var dragKnob i32 = -1
 var lastX f32
 var lastY f32
 
-var micMode bool
-var micReason str
-var delaySamples f32 = 12.0
-
-var knobLows []f32 = []f32{1.0, 1.0, 0.1, 1.0}
-var knobHighs []f32 = []f32{30.0, 60.0, 8.0, 64.0}
-var knobDecimals []i32 = []i32{1, 1, 2, 0}
+// model is the catalog's model drawn, and pictureModel the last model that
+// is not drawn from the microphone, which M goes back to.
+var model i32 = catalog.Lorenz
+var pictureModel i32 = catalog.Lorenz
 
 var stateX f64
 var stateY f64
 var stateZ f64
-var model i32 = flow.Lorenz
 
 // The camera looks at center, scale the NDC a unit of the model spans. It is
-// fitted to the trail when the trail first holds fitFirst points and again
-// when it is full.
+// fitted to the trail when the trail holds fitNext points, at 300, 1000 and
+// the full trail after a switch.
 var centerX f32
 var centerY f32
 var centerZ f32 = 25.0
 var viewScale f32 = 0.032
-var fitFirst i32 = 400
-var fitPending bool = true
+var fitNext i32 = 300
 var ring trail.Ring
+
+// The row of buttons along the top and the row of knobs along the bottom,
+// in NDC.
+var buttonsY f32 = 0.92
+var buttonHalfHeight f32 = 0.05
+var knobsY f32 = -0.8
+var letterWidth f32 = 0.014
+var letterHeight f32 = 0.036
+
+// The panel's geometry, laid out again when panelChanged.
+var panelChanged bool = true
+var panelQuads []f32
+var panelLit []f32
+var panelLines []f32
+var panelActive []f32
 
 // The ring's points are drawn as the ring holds them. slot is a static
 // attribute, the slot number of each point, from which the age is the
@@ -81,7 +91,7 @@ varying float vAge;
 void main() {
 	vec4 p = view * vec4((position - center) * scale, 1.0);
 	vAge = mod(slot - oldest + capacity, capacity) / max(count - 1.0, 1.0);
-	gl_Position = vec4(p.x / aspect, p.y, p.z * 0.1, 1.0);
+	gl_Position = vec4(p.x / aspect, p.y + 0.1, p.z * 0.1, 1.0);
 	gl_PointSize = 1.5;
 }
 `
@@ -103,7 +113,7 @@ varying float vAge;
 void main() {
 	vec4 p = view * vec4(vec3(s0, s1, s2) * gain, 1.0);
 	vAge = index / max(count - 1.0, 1.0);
-	gl_Position = vec4(p.x / aspect, p.y, p.z * 0.1, 1.0);
+	gl_Position = vec4(p.x / aspect, p.y + 0.1, p.z * 0.1, 1.0);
 }
 `
 
@@ -165,49 +175,60 @@ func countingBufferBind(count i32) {
 	gl.BufferData(gl.ARRAY_BUFFER, count*4, numbers, gl.STATIC_DRAW)
 }
 
-func knobValue(index i32) (value f32) { global lorenz.Sigma, lorenz.Rho, lorenz.Beta, delaySamples
-	if index == 0 {
-		value = lorenz.Sigma
-	} else if index == 1 {
-		value = lorenz.Rho
-	} else if index == 2 {
-		value = lorenz.Beta
-	} else {
-		value = delaySamples
-	}
+// knobSpacing is the distance between the centers of the knobs, which
+// share the width of the window between them.
+func knobSpacing() (spacing f32) { global model
+	spacing = f32.min(0.46, 1.84/i32.f32(catalog.ParamCount(model)))
 }
 
-func knobValueSet(index i32, value f32) { global lorenz.Sigma, lorenz.Rho, lorenz.Beta, delaySamples, knobLows, knobHighs
-	value = f32.max(knobLows[index], f32.min(knobHighs[index], value))
-	if index == 0 {
-		lorenz.Sigma = value
-	} else if index == 1 {
-		lorenz.Rho = value
-	} else if index == 2 {
-		lorenz.Beta = value
-	} else {
-		delaySamples = i32.f32(f32.i32(value))
-	}
+func knobCenter(index i32) (x f32, y f32) { global model, knobsY
+	var count i32 = catalog.ParamCount(model)
+	x = (i32.f32(index) - i32.f32(count-1)/2.0) * knobSpacing()
+	y = knobsY
 }
 
-func knobCenter(index i32) (x f32, y f32) {
-	x = -0.72 + i32.f32(index)*0.48
-	y = -0.8
+// knobRadius is the radius of a knob's ring in NDC y.
+func knobRadius() (radius f32) { global windowWidth, windowHeight
+	radius = f32.min(0.09, knobSpacing()*0.3*windowWidth/windowHeight)
 }
 
 // knobAt is the knob under the point of NDC x, y, or -1.
-func knobAt(x f32, y f32) (index i32) { global windowWidth, windowHeight
+func knobAt(x f32, y f32) (index i32) { global windowWidth, windowHeight, model
 	index = -1
 	var aspect f32 = windowWidth / windowHeight
-	for i := 0; i < 4; i++ {
+	var reach f32 = knobRadius() + 0.04
+	for i := 0; i < catalog.ParamCount(model); i++ {
 		var cx f32
 		var cy f32
 		cx, cy = knobCenter(i)
 		var dx f32 = (x - cx) * aspect
 		var dy f32 = y - cy
-		if dx*dx+dy*dy < 0.12*0.12 {
+		if dx*dx+dy*dy < reach*reach {
 			index = i
 		}
+	}
+}
+
+// buttonCenter is the center of the button of model, and buttonHalfWidth
+// half its width.
+func buttonCenter(index i32) (x f32, y f32) { global buttonsY
+	x = -1.0 + (i32.f32(index)+0.5)*buttonWidth()
+	y = buttonsY
+}
+
+func buttonWidth() (width f32) {
+	width = 1.96 / i32.f32(catalog.Count)
+}
+
+// buttonAt is the model whose button is under the point of NDC x, y, or -1.
+func buttonAt(x f32, y f32) (index i32) { global buttonsY, buttonHalfHeight
+	index = -1
+	if y < buttonsY-buttonHalfHeight || y > buttonsY+buttonHalfHeight {
+		return
+	}
+	var at i32 = f32.i32((x + 0.98) / buttonWidth())
+	if x > -0.98 && at < catalog.Count {
+		index = at
 	}
 }
 
@@ -216,22 +237,29 @@ func pointerToNdc(px f64, py f64) (x f32, y f32) { global windowWidth, windowHei
 	y = 1.0 - f64.f32(py)/windowHeight*2.0
 }
 
-func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY
+func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, panelChanged
 	if action == glfw.Press {
 		var x f32
 		var y f32
 		x, y = pointerToNdc(px, py)
+		var pressed i32 = buttonAt(x, y)
+		if pressed >= 0 {
+			modelSelect(pressed)
+			return
+		}
 		dragging = true
 		dragKnob = knobAt(x, y)
+		panelChanged = true
 		lastX = f64.f32(px)
 		lastY = f64.f32(py)
 	} else if action == glfw.Release {
 		dragging = false
 		dragKnob = -1
+		panelChanged = true
 	}
 }
 
-func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, yaw, pitch, knobLows, knobHighs
+func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, yaw, pitch, model, panelChanged
 	if !dragging {
 		return
 	}
@@ -240,38 +268,60 @@ func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY
 	lastX = f64.f32(px)
 	lastY = f64.f32(py)
 	if dragKnob >= 0 {
-		var span f32 = knobHighs[dragKnob] - knobLows[dragKnob]
-		knobValueSet(dragKnob, knobValue(dragKnob)-(dy-dx)*span/300.0)
+		var low f32
+		var high f32
+		low, high = catalog.ParamRange(model, dragKnob)
+		catalog.ParamSet(model, dragKnob, catalog.ParamValue(model, dragKnob)-(dy-dx)*(high-low)/300.0)
+		panelChanged = true
 		return
 	}
 	yaw = yaw + dx*0.01
 	pitch = f32.max(-1.5, f32.min(1.5, pitch+dy*0.01))
 }
 
-func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global micMode, micReason, ring, micSampleCount
+// modelSelect draws next from now on. A flow starts again from its initial
+// condition with an empty trail, and the microphone is asked for the first
+// time a model needs it.
+func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ, ring, fitNext, micSampleCount, panelChanged
+	if catalog.Audio(next) {
+		var ok bool
+		var reason str
+		ok, reason = microphone.Start(micSampleCount)
+		if !ok {
+			printf("microphone: %s\n", reason)
+			return
+		}
+		printf("microphone on\n")
+	} else {
+		pictureModel = next
+	}
+	model = next
+	if catalog.Flow(model) {
+		stateX, stateY, stateZ = flow.Start(model)
+	}
+	ring = trail.RingClear(ring)
+	fitNext = 300
+	panelChanged = true
+}
+
+// Keys: 1 to 4 pick a flow, M the Takens embedding and back, R clears the
+// trail and F fits the camera to it again.
+func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global model, pictureModel, ring
 	if action != glfw.Press {
 		return
 	}
 	if key >= 49 && key < 49+flow.Count {
-		modelSet(key - 49)
-		return
-	}
-	if key == 82 {
-		ring = trail.RingClear(ring)
-	}
-	if key == 77 {
-		if !micMode {
-			var ok bool
-			var reason str
-			ok, reason = microphone.Start(micSampleCount)
-			if !ok {
-				micReason = reason
-				printf("microphone: %s\n", reason)
-				return
-			}
-			printf("microphone on\n")
+		modelSelect(key - 49)
+	} else if key == 77 {
+		if catalog.Audio(model) {
+			modelSelect(pictureModel)
+		} else {
+			modelSelect(catalog.Takens)
 		}
-		micMode = !micMode
+	} else if key == 82 {
+		ring = trail.RingClear(ring)
+	} else if key == 70 {
+		viewFit()
 	}
 }
 
@@ -395,53 +445,96 @@ func pairAdd(list []f32, a f32, b f32) (out []f32) {
 	out = append(out, b)
 }
 
-// knobsDraw draws each knob as a quad with a ring, a pointer at its value
-// and the value in seven-segment digits below.
-func knobsDraw() { global windowWidth, windowHeight, knobLows, knobHighs, knobDecimals, dragKnob
+// quadAdd adds the two triangles of the box from x0, y0 to x1, y1.
+func quadAdd(list []f32, x0 f32, y0 f32, x1 f32, y1 f32) (out []f32) {
+	out = pairAdd(list, x0, y0)
+	out = pairAdd(out, x1, y0)
+	out = pairAdd(out, x1, y1)
+	out = pairAdd(out, x0, y0)
+	out = pairAdd(out, x1, y1)
+	out = pairAdd(out, x0, y1)
+}
+
+// textCenteredAdd adds text centered on x with its baseline at y.
+func textCenteredAdd(lines []f32, text str, x f32, y f32) (out []f32) { global letterWidth, letterHeight, windowWidth, windowHeight
+	var width f32 = letterWidth * windowHeight / windowWidth * 1.29
+	out = segment.TextAdd(lines, text, x-segment.TextWidth(text, width)/2.0, y, width, letterHeight)
+}
+
+// panelBuild lays out the buttons of the models along the top, the chosen
+// one lit, and the knobs of the model along the bottom: each a quad with
+// its name, a ring with a pointer at its value, and the value in
+// seven-segment digits. The panel is laid out again only when panelChanged.
+func panelBuild() { global windowWidth, windowHeight, dragKnob, model, buttonHalfHeight, letterHeight, panelQuads, panelLit, panelLines, panelActive
 	var aspect f32 = windowWidth / windowHeight
 	var quads []f32
+	var lit []f32
 	var lines []f32
 	var active []f32
-	for i := 0; i < 4; i++ {
+	var halfWidth f32 = buttonWidth()/2.0 - 0.006
+	for i := 0; i < catalog.Count; i++ {
+		var bx f32
+		var by f32
+		bx, by = buttonCenter(i)
+		if i == model {
+			lit = quadAdd(lit, bx-halfWidth, by-buttonHalfHeight, bx+halfWidth, by+buttonHalfHeight)
+			active = textCenteredAdd(active, catalog.Name(i), bx, by-letterHeight/2.0)
+		} else {
+			quads = quadAdd(quads, bx-halfWidth, by-buttonHalfHeight, bx+halfWidth, by+buttonHalfHeight)
+			lines = textCenteredAdd(lines, catalog.Name(i), bx, by-letterHeight/2.0)
+		}
+	}
+	var radius f32 = knobRadius()
+	var knobHalfWidth f32 = knobSpacing()*0.45
+	for i := 0; i < catalog.ParamCount(model); i++ {
 		var cx f32
 		var cy f32
 		cx, cy = knobCenter(i)
-		var hx f32 = 0.2 / aspect
-		var hy f32 = 0.17
-		quads = pairAdd(quads, cx-hx, cy-hy)
-		quads = pairAdd(quads, cx+hx, cy-hy)
-		quads = pairAdd(quads, cx+hx, cy+hy)
-		quads = pairAdd(quads, cx-hx, cy-hy)
-		quads = pairAdd(quads, cx+hx, cy+hy)
-		quads = pairAdd(quads, cx-hx, cy+hy)
-		var radius f32 = 0.09
+		quads = quadAdd(quads, cx-knobHalfWidth, cy-0.17, cx+knobHalfWidth, cy+0.17)
+		lines = textCenteredAdd(lines, catalog.ParamLabel(model, i), cx, cy+0.12)
 		for s := 0; s < 24; s++ {
 			var a0 f32 = i32.f32(s) * 6.28318 / 24.0
 			var a1 f32 = i32.f32(s+1) * 6.28318 / 24.0
-			lines = pairAdd(lines, cx+f32.cos(a0)*radius/aspect, cy+0.03+f32.sin(a0)*radius)
-			lines = pairAdd(lines, cx+f32.cos(a1)*radius/aspect, cy+0.03+f32.sin(a1)*radius)
+			lines = pairAdd(lines, cx+f32.cos(a0)*radius/aspect, cy+0.01+f32.sin(a0)*radius)
+			lines = pairAdd(lines, cx+f32.cos(a1)*radius/aspect, cy+0.01+f32.sin(a1)*radius)
 		}
-		var fraction f32 = (knobValue(i) - knobLows[i]) / (knobHighs[i] - knobLows[i])
+		var low f32
+		var high f32
+		low, high = catalog.ParamRange(model, i)
+		var fraction f32 = (catalog.ParamValue(model, i) - low) / (high - low)
 		var angle f32 = 3.927 - fraction*4.712
 		var tipX f32 = cx + f32.cos(angle)*radius/aspect
-		var tipY f32 = cy + 0.03 + f32.sin(angle)*radius
+		var tipY f32 = cy + 0.01 + f32.sin(angle)*radius
 		if i == dragKnob {
-			active = pairAdd(active, cx, cy+0.03)
+			active = pairAdd(active, cx, cy+0.01)
 			active = pairAdd(active, tipX, tipY)
 		} else {
-			lines = pairAdd(lines, cx, cy+0.03)
+			lines = pairAdd(lines, cx, cy+0.01)
 			lines = pairAdd(lines, tipX, tipY)
 		}
-		lines = segment.NumberAdd(lines, knobValue(i), knobDecimals[i], cx-0.07/aspect, cy-0.14, 0.02/aspect, 0.045)
+		var digitWidth f32 = 0.018 / aspect
+		var decimals i32 = catalog.ParamDecimals(model, i)
+		lines = segment.NumberAdd(lines, catalog.ParamValue(model, i), decimals, cx-digitWidth*2.5, cy-0.15, digitWidth, 0.04)
 	}
-	overlayDraw(quads, gl.TRIANGLES, 0.09, 0.1, 0.14)
-	overlayDraw(lines, gl.LINES, 0.75, 0.82, 0.9)
-	overlayDraw(active, gl.LINES, 1.0, 0.6, 0.2)
+	panelQuads = quads
+	panelLit = lit
+	panelLines = lines
+	panelActive = active
 }
 
+func panelDraw() { global panelChanged, panelQuads, panelLit, panelLines, panelActive
+	if panelChanged {
+		panelBuild()
+		panelChanged = false
+	}
+	overlayDraw(panelQuads, gl.TRIANGLES, 0.09, 0.1, 0.14)
+	overlayDraw(panelLit, gl.TRIANGLES, 0.2, 0.15, 0.1)
+	overlayDraw(panelLines, gl.LINES, 0.75, 0.82, 0.9)
+	overlayDraw(panelActive, gl.LINES, 1.0, 0.6, 0.2)
+}
 
 // viewFit centers the camera on the trail's box and scales its longest
-// side to 1.7 of the NDC, which leaves room for turning it.
+// side to 1.5 of the NDC, which leaves room for turning it.
 func viewFit() { global ring, centerX, centerY, centerZ, viewScale
 	var lowX f32
 	var lowY f32
@@ -455,41 +548,33 @@ func viewFit() { global ring, centerX, centerY, centerZ, viewScale
 	centerZ = (lowZ + highZ) / 2.0
 	var side f32 = f32.max(highX-lowX, f32.max(highY-lowY, highZ-lowZ))
 	if side > 0.000001 {
-		viewScale = 1.7 / side
+		viewScale = 1.5 / side
 	}
 }
 
-// modelSet switches to the flow model from its initial condition, with an
-// empty trail and the camera fitted again once the trail has grown.
-func modelSet(next i32) { global model, stateX, stateY, stateZ, ring, fitPending
-	model = next
-	stateX, stateY, stateZ = flow.Start(model)
-	ring = trail.RingClear(ring)
-	fitPending = true
-}
-
-func frame() { global stateX, stateY, stateZ, ring, micMode, delaySamples, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitFirst, fitPending, trailCapacity
+func frame() { global stateX, stateY, stateZ, ring, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitNext, trailCapacity, catalog.Delay
 	gl.Clear(gl.COLOR_BUFFER_BIT)
-	if micMode {
+	if catalog.Audio(model) {
 		var samples []f32 = microphone.Samples()
-		embedDraw(samples, f32.i32(delaySamples), takens.Gain(samples, 0.7))
+		embedDraw(samples, f32.i32(catalog.Delay), takens.Gain(samples, 0.7))
 	} else {
-		var before i32 = trail.RingCount(ring)
 		for i := 0; i < stepsPerFrame; i++ {
 			stateX, stateY, stateZ = flow.Step(model, stateX, stateY, stateZ)
 			ring = trail.RingPush(ring, f64.f32(stateX), f64.f32(stateY), f64.f32(stateZ))
 		}
-		var after i32 = trail.RingCount(ring)
-		if fitPending && before < fitFirst && after >= fitFirst {
+		var count i32 = trail.RingCount(ring)
+		if fitNext > 0 && count >= fitNext {
 			viewFit()
-		}
-		if fitPending && after == trailCapacity {
-			viewFit()
-			fitPending = false
+			fitNext = fitNext * 3
+			if count == trailCapacity {
+				fitNext = 0
+			} else if fitNext > trailCapacity {
+				fitNext = trailCapacity
+			}
 		}
 		ringDraw(ring, gl.LINE_STRIP, centerX, centerY, centerZ, viewScale)
 	}
-	knobsDraw()
+	panelDraw()
 }
 
 func main() { global window, windowWidth, windowHeight, ringProgram, embedProgram, overlayProgram, stateX, stateY, stateZ, ring, trailCapacity, model

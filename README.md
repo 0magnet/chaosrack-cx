@@ -1,6 +1,6 @@
 # chaosrack-cx
 
-The flows of [chaosrack](https://github.com/0magnet/chaosrack) in
+Models of [chaosrack](https://github.com/0magnet/chaosrack) in
 [CX](https://github.com/skycoin/skycoin-cx), for the browser.
 
 - `lorenz`, `rossler`, `thomas` and `aizawa` are the fields of chaosrack's
@@ -9,26 +9,38 @@ The flows of [chaosrack](https://github.com/0magnet/chaosrack) in
 - `flow` steps a flow by number with a classical Runge-Kutta step in f64, as
   chaosrack's `RK4` of `trajectory.go` steps its float32 classics, from the
   flow's initial condition and step size.
-- `trail` keeps the newest 3000 points in a ring and lays them out oldest
-  first for a `LINE_STRIP` of f32 vertices.
-- `main.cx` draws the trail through a GLSL cosine colormap that fades with
-  age, turns it by dragging, fits the camera to the trail of each flow, and
-  draws four knobs as GL quads with their values in seven-segment line digits
-  (`segment`): sigma, rho, beta and the Takens delay.
+- `catalog` is what the model selector offers: each model's name and the
+  parameters its knobs turn, with chaosrack's ranges.
+- `trail` keeps the newest 3000 points in a ring whose floats go to the GPU
+  as they are, drawn as two `LINE_STRIP`s whose shader works out each
+  point's age from its slot.
+- `segment` draws numbers in seven-segment digits and names in stroke
+  letters, as GL lines.
 - `microphone` reads the microphone of the page through `sys/js`:
   getUserMedia and an AnalyserNode whose time domain data is each frame's
   samples as `[]f32`.
-- `takens` embeds those samples by delay, scaled to their peak, the point
-  (s(t), s(t - delay), s(t - 2 delay)), which M shows in place of the flow.
+- `takens` is the CPU's part of the delay embedding of those samples, the
+  point (s(t), s(t - delay), s(t - 2 delay)), which the GPU builds from the
+  samples.
+- `main.cx` draws the model through a GLSL cosine colormap that fades with
+  age, turns it by dragging, fits the camera to the trail after a switch,
+  and draws the panel as GL quads and lines: a button for each model along
+  the top and a knob for each parameter of the model along the bottom.
 
 ## Play
 
 Open the [CX playground](https://skycoin.github.io/skycoin-cx-playground/),
 pick `chaosrack` from the Games group of the example list and press Run.
-Keys 1 to 4 pick Lorenz, Rössler, Thomas or Aizawa. Drag the picture to turn
-it. Drag a knob up or down to change its value. Press M for the Takens
-embedding of the microphone, which asks the browser for the microphone, and
-M again for the flow. R clears the trail.
+
+- Click a button along the top to pick a model: Lorenz, Rössler, Thomas,
+  Aizawa or Takens. Keys 1 to 4 pick the flows.
+- Drag a knob up or down to change its value. A flow's knobs are its step
+  size and its parameters.
+- Drag the picture to turn it. F fits the camera to the trail again.
+- M picks the Takens embedding of the microphone, which asks the browser for
+  the microphone, and M again goes back to the model before it. Its knob is
+  the delay in samples.
+- R clears the trail.
 
 The playground keeps a copy in `examples/games/chaosrack`. It needs the cx of
 the playground, which is built for js/wasm with the `cxfx` tag and runs
