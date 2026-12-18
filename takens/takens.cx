@@ -1,12 +1,11 @@
-// Package takens embeds a signal in three dimensions by delay, the point
-// (s(t), s(t - delay), s(t - 2 delay)) for each t, after Takens' theorem.
+// Package takens holds what the CPU does for a delay embedding of a signal,
+// the point (s(t), s(t - delay), s(t - 2 delay)) for each t, after Takens'
+// theorem. The GPU builds the points from the samples.
 package takens
 
-// Embed writes the delay embedding of samples into vertices, x y z and the
-// age, and returns how many points it wrote. The largest sample is drawn at
-// size, or a quiet signal under 0.05 as if 0.05 were its peak, so silence
-// stays small. vertices must hold 4 floats a sample.
-func Embed(samples []f32, delay i32, size f32, vertices []f32) (count i32) {
+// Gain is the scale that draws the largest sample at size, or a quiet
+// signal under 0.05 as if 0.05 were its peak, so silence stays small.
+func Gain(samples []f32, size f32) (gain f32) {
 	var peak f32 = 0.05
 	for i := 0; i < len(samples); i++ {
 		var magnitude f32 = samples[i]
@@ -17,17 +16,13 @@ func Embed(samples []f32, delay i32, size f32, vertices []f32) (count i32) {
 			peak = magnitude
 		}
 	}
-	var gain f32 = size / peak
-	var first i32 = 2 * delay
-	var last f32 = i32.f32(len(samples) - first - 1)
-	if last < 1.0 {
-		last = 1.0
-	}
-	for t := first; t < len(samples); t++ {
-		vertices[count*4] = samples[t] * gain
-		vertices[count*4+1] = samples[t-delay] * gain
-		vertices[count*4+2] = samples[t-first] * gain
-		vertices[count*4+3] = i32.f32(t-first) / last
-		count = count + 1
+	gain = size / peak
+}
+
+// PointCount is how many points samples embed at delay.
+func PointCount(samples []f32, delay i32) (count i32) {
+	count = len(samples) - 2*delay
+	if count < 0 {
+		count = 0
 	}
 }

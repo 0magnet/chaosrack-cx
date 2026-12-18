@@ -1,8 +1,8 @@
 // chaosrack-cx is the flows of chaosrack in CX: a ring trail of the
 // attractor drawn as a LINE_STRIP through a GLSL colormap, turned by
 // dragging, with knobs for sigma, rho, beta and the Takens delay. Keys 1 to
-// 4 pick Lorenz, Rössler, Thomas or Aizawa. M swaps
-// to a Takens embedding of the live microphone, R clears the trail.
+// 4 pick Lorenz, Rössler, Thomas or Aizawa. M swaps to a Takens embedding
+// of the live microphone, R clears the trail.
 package main
 
 import "sys/gl"
@@ -22,9 +22,14 @@ var window i32
 var windowWidth f32 = 900.0
 var windowHeight f32 = 700.0
 
-var trailProgram i32
+var ringProgram i32
+var embedProgram i32
 var overlayProgram i32
-var trailBuffer i32
+var ringArray i32
+var embedArray i32
+var overlayArray i32
+var ringBuffer i32
+var sampleBuffer i32
 var overlayBuffer i32
 
 var yaw f32 = 0.6
@@ -57,20 +62,47 @@ var viewScale f32 = 0.032
 var fitFirst i32 = 400
 var fitPending bool = true
 var ring trail.Ring
-var vertices []f32
 
-const trailVertexShader str = `
+// The ring's points are drawn as the ring holds them. slot is a static
+// attribute, the slot number of each point, from which the age is the
+// slot's distance from the oldest point.
+const ringVertexShader str = `
 #version 120
 attribute vec3 position;
-attribute float age;
+attribute float slot;
 uniform mat4 view;
 uniform vec3 center;
 uniform float scale;
 uniform float aspect;
+uniform float oldest;
+uniform float count;
+uniform float capacity;
 varying float vAge;
 void main() {
 	vec4 p = view * vec4((position - center) * scale, 1.0);
-	vAge = age;
+	vAge = mod(slot - oldest + capacity, capacity) / max(count - 1.0, 1.0);
+	gl_Position = vec4(p.x / aspect, p.y, p.z * 0.1, 1.0);
+	gl_PointSize = 1.5;
+}
+`
+
+// The delay embedding is built on the GPU: the samples go up once and the
+// three coordinates are three attributes reading them delay samples apart.
+// index is a static attribute counting the points.
+const embedVertexShader str = `
+#version 120
+attribute float s0;
+attribute float s1;
+attribute float s2;
+attribute float index;
+uniform mat4 view;
+uniform float gain;
+uniform float aspect;
+uniform float count;
+varying float vAge;
+void main() {
+	vec4 p = view * vec4(vec3(s0, s1, s2) * gain, 1.0);
+	vAge = index / max(count - 1.0, 1.0);
 	gl_Position = vec4(p.x / aspect, p.y, p.z * 0.1, 1.0);
 }
 `
@@ -108,18 +140,31 @@ func shaderCompile(kind i32, source str) (shader i32) {
 	gl.CompileShader(shader)
 }
 
-func programLink(vertexSource str, fragmentSource str, attribute0 str, attribute1 str, attributeCount i32) (program i32) {
+// programLink links a program whose attributes are at the locations of
+// their place in attributes.
+func programLink(vertexSource str, fragmentSource str, attributes []str) (program i32) {
 	program = gl.CreateProgram()
 	gl.AttachShader(program, shaderCompile(gl.VERTEX_SHADER, vertexSource))
 	gl.AttachShader(program, shaderCompile(gl.FRAGMENT_SHADER, fragmentSource))
-	gl.BindAttribLocation(program, 0, attribute0)
-	if attributeCount > 1 {
-		gl.BindAttribLocation(program, 1, attribute1)
+	for i := 0; i < len(attributes); i++ {
+		gl.BindAttribLocation(program, i, attributes[i])
 	}
 	gl.LinkProgram(program)
 }
 
-// knobValue and knobValueSet read and write the parameter of knob index.
+// countingBufferBind makes a static buffer of the floats 0 to count - 1
+// and binds it to gl.ARRAY_BUFFER.
+func countingBufferBind(count i32) {
+	var buffer i32
+	var numbers []f32
+	for i := 0; i < count; i++ {
+		numbers = append(numbers, i32.f32(i))
+	}
+	buffer = gl.GenBuffers(1, buffer)
+	gl.BindBuffer(gl.ARRAY_BUFFER, buffer)
+	gl.BufferData(gl.ARRAY_BUFFER, count*4, numbers, gl.STATIC_DRAW)
+}
+
 func knobValue(index i32) (value f32) { global lorenz.Sigma, lorenz.Rho, lorenz.Beta, delaySamples
 	if index == 0 {
 		value = lorenz.Sigma
@@ -240,35 +285,109 @@ func viewMatrix() (m []f32) { global yaw, pitch
 	m = []f32{cy, sp * sy, 0.0 - cp*sy, 0.0, 0.0, cp, sp, 0.0, sy, 0.0 - sp*cy, cp * cy, 0.0, 0.0, 0.0, 0.0, 1.0}
 }
 
-func trailDraw(count i32, lookX f32, lookY f32, lookZ f32, scale f32) { global trailProgram, trailBuffer, vertices, windowWidth, windowHeight
+// ringDraw draws the ring's points oldest first, as a line or as points
+// (gl.POINTS), seen from the camera at look and scale.
+func ringDraw(points trail.Ring, mode i32, lookX f32, lookY f32, lookZ f32, scale f32) { global ringProgram, ringArray, ringBuffer, windowWidth, windowHeight
+	var count i32 = trail.RingCount(points)
 	if count < 2 {
 		return
 	}
-	gl.UseProgram(trailProgram)
-	gl.UniformMatrix4fv(gl.GetUniformLocation(trailProgram, "view"), 1, false, viewMatrix())
-	gl.Uniform3f(gl.GetUniformLocation(trailProgram, "center"), lookX, lookY, lookZ)
-	gl.Uniform1f(gl.GetUniformLocation(trailProgram, "scale"), scale)
-	gl.Uniform1f(gl.GetUniformLocation(trailProgram, "aspect"), windowWidth/windowHeight)
-	gl.BindBuffer(gl.ARRAY_BUFFER, trailBuffer)
-	gl.BufferData(gl.ARRAY_BUFFER, len(vertices)*4, vertices, gl.DYNAMIC_DRAW)
-	gl.EnableVertexAttribArray(0)
-	gl.VertexAttribPointerI32(0, 3, gl.FLOAT, false, 16, 0)
-	gl.EnableVertexAttribArray(1)
-	gl.VertexAttribPointerI32(1, 1, gl.FLOAT, false, 16, 12)
-	gl.DrawArrays(gl.LINE_STRIP, 0, count)
+	gl.UseProgram(ringProgram)
+	gl.UniformMatrix4fv(gl.GetUniformLocation(ringProgram, "view"), 1, false, viewMatrix())
+	gl.Uniform3f(gl.GetUniformLocation(ringProgram, "center"), lookX, lookY, lookZ)
+	gl.Uniform1f(gl.GetUniformLocation(ringProgram, "scale"), scale)
+	gl.Uniform1f(gl.GetUniformLocation(ringProgram, "aspect"), windowWidth/windowHeight)
+	gl.Uniform1f(gl.GetUniformLocation(ringProgram, "oldest"), i32.f32(trail.RingOldest(points)))
+	gl.Uniform1f(gl.GetUniformLocation(ringProgram, "count"), i32.f32(count))
+	gl.Uniform1f(gl.GetUniformLocation(ringProgram, "capacity"), i32.f32(trail.RingCapacity(points)))
+	gl.BindVertexArray(ringArray)
+	gl.BindBuffer(gl.ARRAY_BUFFER, ringBuffer)
+	var floats []f32 = trail.RingPoints(points)
+	gl.BufferData(gl.ARRAY_BUFFER, len(floats)*4, floats, gl.DYNAMIC_DRAW)
+	if mode == gl.POINTS {
+		gl.DrawArrays(gl.POINTS, 0, count)
+	} else {
+		var first0 i32
+		var count0 i32
+		var first1 i32
+		var count1 i32
+		first0, count0, first1, count1 = trail.RingStrips(points)
+		if count0 >= 2 {
+			gl.DrawArrays(gl.LINE_STRIP, first0, count0)
+		}
+		if count1 >= 2 {
+			gl.DrawArrays(gl.LINE_STRIP, first1, count1)
+		}
+	}
+	gl.BindVertexArray(0)
 }
 
-func overlayDraw(points []f32, mode i32, r f32, g f32, b f32) { global overlayProgram, overlayBuffer
+// embedDraw draws the delay embedding of samples at delay, each sample
+// scaled by gain.
+func embedDraw(samples []f32, delay i32, gain f32) { global embedProgram, embedArray, sampleBuffer, windowWidth, windowHeight
+	var count i32 = takens.PointCount(samples, delay)
+	if count < 2 {
+		return
+	}
+	gl.UseProgram(embedProgram)
+	gl.UniformMatrix4fv(gl.GetUniformLocation(embedProgram, "view"), 1, false, viewMatrix())
+	gl.Uniform1f(gl.GetUniformLocation(embedProgram, "gain"), gain)
+	gl.Uniform1f(gl.GetUniformLocation(embedProgram, "aspect"), windowWidth/windowHeight)
+	gl.Uniform1f(gl.GetUniformLocation(embedProgram, "count"), i32.f32(count))
+	gl.BindVertexArray(embedArray)
+	gl.BindBuffer(gl.ARRAY_BUFFER, sampleBuffer)
+	gl.BufferData(gl.ARRAY_BUFFER, len(samples)*4, samples, gl.DYNAMIC_DRAW)
+	gl.VertexAttribPointerI32(0, 1, gl.FLOAT, false, 4, 2*delay*4)
+	gl.VertexAttribPointerI32(1, 1, gl.FLOAT, false, 4, delay*4)
+	gl.VertexAttribPointerI32(2, 1, gl.FLOAT, false, 4, 0)
+	gl.DrawArrays(gl.LINE_STRIP, 0, count)
+	gl.BindVertexArray(0)
+}
+
+func overlayDraw(points []f32, mode i32, r f32, g f32, b f32) { global overlayProgram, overlayArray, overlayBuffer
 	if len(points) < 4 {
 		return
 	}
 	gl.UseProgram(overlayProgram)
 	gl.Uniform3f(gl.GetUniformLocation(overlayProgram, "color"), r, g, b)
+	gl.BindVertexArray(overlayArray)
 	gl.BindBuffer(gl.ARRAY_BUFFER, overlayBuffer)
 	gl.BufferData(gl.ARRAY_BUFFER, len(points)*4, points, gl.DYNAMIC_DRAW)
+	gl.DrawArrays(mode, 0, len(points)/2)
+	gl.BindVertexArray(0)
+}
+
+// arraysMake makes the vertex arrays of the three programs and the buffers
+// they read.
+func arraysMake() { global ringArray, ringBuffer, embedArray, sampleBuffer, overlayArray, overlayBuffer, trailCapacity, micSampleCount
+	ringArray = gl.GenVertexArrays(1, ringArray)
+	gl.BindVertexArray(ringArray)
+	ringBuffer = gl.GenBuffers(1, ringBuffer)
+	gl.BindBuffer(gl.ARRAY_BUFFER, ringBuffer)
+	gl.EnableVertexAttribArray(0)
+	gl.VertexAttribPointerI32(0, 3, gl.FLOAT, false, 12, 0)
+	countingBufferBind(trailCapacity + 1)
+	gl.EnableVertexAttribArray(1)
+	gl.VertexAttribPointerI32(1, 1, gl.FLOAT, false, 4, 0)
+
+	embedArray = gl.GenVertexArrays(1, embedArray)
+	gl.BindVertexArray(embedArray)
+	sampleBuffer = gl.GenBuffers(1, sampleBuffer)
+	gl.BindBuffer(gl.ARRAY_BUFFER, sampleBuffer)
+	gl.EnableVertexAttribArray(0)
+	gl.EnableVertexAttribArray(1)
+	gl.EnableVertexAttribArray(2)
+	countingBufferBind(micSampleCount)
+	gl.EnableVertexAttribArray(3)
+	gl.VertexAttribPointerI32(3, 1, gl.FLOAT, false, 4, 0)
+
+	overlayArray = gl.GenVertexArrays(1, overlayArray)
+	gl.BindVertexArray(overlayArray)
+	overlayBuffer = gl.GenBuffers(1, overlayBuffer)
+	gl.BindBuffer(gl.ARRAY_BUFFER, overlayBuffer)
 	gl.EnableVertexAttribArray(0)
 	gl.VertexAttribPointerI32(0, 2, gl.FLOAT, false, 8, 0)
-	gl.DrawArrays(mode, 0, len(points)/2)
+	gl.BindVertexArray(0)
 }
 
 func pairAdd(list []f32, a f32, b f32) (out []f32) {
@@ -320,6 +439,7 @@ func knobsDraw() { global windowWidth, windowHeight, knobLows, knobHighs, knobDe
 	overlayDraw(active, gl.LINES, 1.0, 0.6, 0.2)
 }
 
+
 // viewFit centers the camera on the trail's box and scales its longest
 // side to 1.7 of the NDC, which leaves room for turning it.
 func viewFit() { global ring, centerX, centerY, centerZ, viewScale
@@ -348,12 +468,11 @@ func modelSet(next i32) { global model, stateX, stateY, stateZ, ring, fitPending
 	fitPending = true
 }
 
-func frame() { global stateX, stateY, stateZ, ring, vertices, micMode, delaySamples, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitFirst, fitPending, trailCapacity
+func frame() { global stateX, stateY, stateZ, ring, micMode, delaySamples, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitFirst, fitPending, trailCapacity
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	if micMode {
 		var samples []f32 = microphone.Samples()
-		var count i32 = takens.Embed(samples, f32.i32(delaySamples), 0.7, vertices)
-		trailDraw(count, 0.0, 0.0, 0.0, 1.0)
+		embedDraw(samples, f32.i32(delaySamples), takens.Gain(samples, 0.7))
 	} else {
 		var before i32 = trail.RingCount(ring)
 		for i := 0; i < stepsPerFrame; i++ {
@@ -368,13 +487,12 @@ func frame() { global stateX, stateY, stateZ, ring, vertices, micMode, delaySamp
 			viewFit()
 			fitPending = false
 		}
-		vertices = trail.RingVertices(ring, vertices)
-		trailDraw(after, centerX, centerY, centerZ, viewScale)
+		ringDraw(ring, gl.LINE_STRIP, centerX, centerY, centerZ, viewScale)
 	}
 	knobsDraw()
 }
 
-func main() { global window, windowWidth, windowHeight, trailProgram, overlayProgram, trailBuffer, overlayBuffer, stateX, stateY, stateZ, ring, vertices, trailCapacity, micSampleCount, model
+func main() { global window, windowWidth, windowHeight, ringProgram, embedProgram, overlayProgram, stateX, stateY, stateZ, ring, trailCapacity, model
 	glfw.Init()
 	window = glfw.CreateWindow(f32.i32(windowWidth), f32.i32(windowHeight), "chaosrack-cx")
 	glfw.MakeContextCurrent(window)
@@ -383,20 +501,13 @@ func main() { global window, windowWidth, windowHeight, trailProgram, overlayPro
 	glfw.SetCursorPosCallback(window, onCursor)
 	glfw.SetKeyCallback(window, onKey)
 
-	trailProgram = programLink(trailVertexShader, trailFragmentShader, "position", "age", 2)
-	overlayProgram = programLink(overlayVertexShader, overlayFragmentShader, "position", "", 1)
-	trailBuffer = gl.GenBuffers(1, trailBuffer)
-	overlayBuffer = gl.GenBuffers(1, overlayBuffer)
+	ringProgram = programLink(ringVertexShader, trailFragmentShader, []str{"position", "slot"})
+	embedProgram = programLink(embedVertexShader, trailFragmentShader, []str{"s0", "s1", "s2", "index"})
+	overlayProgram = programLink(overlayVertexShader, overlayFragmentShader, []str{"position"})
+	arraysMake()
 
 	stateX, stateY, stateZ = flow.Start(model)
 	ring = trail.RingMake(trailCapacity)
-	var size i32 = trailCapacity * 4
-	if micSampleCount > trailCapacity {
-		size = micSampleCount * 4
-	}
-	for i := 0; i < size; i++ {
-		vertices = append(vertices, 0.0)
-	}
 
 	gl.Enable(gl.BLEND)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
