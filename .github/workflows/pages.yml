@@ -1,0 +1,71 @@
+name: Pages
+
+# The demo: web/index.html, the program's sources, and the cx.wasm of the CX
+# playground built with the cxfx tag at the commit pinned below.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  PLAYGROUND_COMMIT: f6783ac38bcaa1cf0c19a52b63d9457b2f7f5430
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: program
+      - uses: actions/checkout@v4
+        with:
+          repository: skycoin/skycoin-cx-playground
+          ref: ${{ env.PLAYGROUND_COMMIT }}
+          path: playground
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: playground/web/go.mod
+          cache-dependency-path: playground/web/go.sum
+      - name: Build cx.wasm and the loader
+        working-directory: playground/web
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/_site"
+          go run ./cmd/site .. "$GITHUB_WORKSPACE/playground-site"
+          GOOS=js GOARCH=wasm go build -tags cxfx -o "$GITHUB_WORKSPACE/_site/cx.wasm" ./cmd/cx
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$GITHUB_WORKSPACE/_site/"
+      - name: Put the page together
+        run: |
+          cp playground-site/jsfs.js playground-site/fsbridge.js playground-site/proc.js _site/
+          cp program/web/index.html _site/
+          mkdir -p _site/cx
+          cd program
+          find . -name '*.cx' -not -path './tests/*' | sed 's|^\./||' | sort > ../sources.txt
+          grep -qx main.cx ../sources.txt
+          { echo main.cx; grep -vx main.cx ../sources.txt; } | while read -r f; do
+            mkdir -p "../_site/cx/$(dirname "$f")"
+            cp "$f" "../_site/cx/$f"
+            echo "$f"
+          done | jq -R . | jq -s . > ../_site/cx/sources.json
+          cd ..
+          echo "playground $PLAYGROUND_COMMIT, program $(git -C program rev-parse HEAD)" > _site/build.txt
+          sha256sum _site/cx.wasm >> _site/build.txt
+          ls -lR _site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chaosrack-cx</title>
+<style>
+html, body { margin: 0; background: #050509; color: #9aa4b2; font: 13px monospace; }
+#cxfx-canvas { display: block; margin: 12px auto 6px; outline: none; touch-action: none; max-width: 100%; }
+p { text-align: center; margin: 4px; }
+a { color: #c7d0dc; }
+</style>
+</head>
+<body>
+<canvas id="cxfx-canvas" width="900" height="700"></canvas>
+<p id="status">Loading cx.wasm...</p>
+<p>Drag to turn. Drag a knob up or down. M for the Takens embedding of the microphone, R to clear the trail.</p>
+<p><a href="https://github.com/0magnet/chaosrack-cx">chaosrack-cx</a> in <a href="https://github.com/skycoin/skycoin-cx">CX</a>, run by the cx.wasm of the <a href="https://skycoin.github.io/skycoin-cx-playground/">CX playground</a>.</p>
+<script src="jsfs.js"></script>
+<script src="wasm_exec.js"></script>
+<script src="fsbridge.js"></script>
+<script src="proc.js"></script>
+<script>
+// The program's sources, listed by the Pages workflow in cx/sources.json,
+// are written to /home/cx and run as the playground runs a game: cx on the
+// page thread with graphics and sys/js turned on.
+const status = document.getElementById("status");
+(async () => {
+    const sources = await fetch("cx/sources.json").then((r) => r.json());
+    const texts = await Promise.all(sources.map((f) => fetch("cx/" + f).then((r) => r.text())));
+    jsfs.mkdirp("/home/cx");
+    sources.forEach((f, i) => {
+        jsfs.mkdirp("/home/cx/" + f.split("/").slice(0, -1).join("/"));
+        jsfs.writeFile("/home/cx/" + f, texts[i]);
+    });
+    proc.registerURL("/bin/cx", "cx.wasm");
+    globalThis.cxfxCanvas = document.getElementById("cxfx-canvas");
+    const decoder = new TextDecoder();
+    const print = (b) => { status.textContent = decoder.decode(b).trim() || status.textContent; };
+    const h = proc.spawn({
+        argv: ["cx", "--file-system=os", "--enable=file,clock,random,js,graphics", ...sources.map((f) => "/home/cx/" + f)],
+        env: {PATH: "/bin", HOME: "/home/cx", USER: "cx", CXPATH: "/home/cx/cx"},
+        cwd: "/home/cx", stdout: print, stderr: print,
+    });
+    status.textContent = "Running.";
+    h.exited.then((c) => { status.textContent = "cx exited with status " + c + "."; });
+})().catch((e) => { status.textContent = "Failed: " + e; });
+</script>
+</body>
+</html>
