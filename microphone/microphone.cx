@@ -1,0 +1,114 @@
+// Package microphone reads the microphone of the page through sys/js:
+// getUserMedia, then an AnalyserNode whose time domain data is each
+// frame's samples as []f32. It needs cx for js/wasm and --enable=js.
+package microphone
+
+import "sys/js"
+
+var analyser i32
+var audioContext i32
+var samplesBuffer i32
+var started bool
+
+func objectNew() (object i32) {
+	var noArguments []i32
+	var threw bool
+	object, threw = js.ConstructorNew(js.PropertyGet(js.Global(), "Object"), noArguments)
+}
+
+// Start asks the page for the microphone and connects it to an analyser of
+// sampleCount samples a frame, a power of two from 32 to 32768. It waits
+// for the answer and returns false with the reason when there is none.
+func Start(sampleCount i32) (ok bool, reason str) { global analyser, audioContext, samplesBuffer, started
+	if started {
+		ok = true
+		return
+	}
+	var page i32 = js.Global()
+	var mediaDevices i32 = js.PropertyGet(js.PropertyGet(page, "navigator"), "mediaDevices")
+	if js.ValueTypeCode(mediaDevices) != 6 {
+		reason = "the page has no navigator.mediaDevices, it needs a secure context"
+		return
+	}
+	var constraints i32 = objectNew()
+	js.PropertySet(constraints, "audio", js.ValueOfBool(true))
+	var arguments []i32
+	arguments = append(arguments, constraints)
+	var promise i32
+	var threw bool
+	promise, threw = js.MethodCall(mediaDevices, "getUserMedia", arguments)
+	if threw {
+		reason = js.ValueStr(promise)
+		return
+	}
+	var stream i32
+	var fulfilled bool
+	stream, fulfilled = js.PromiseAwait(promise)
+	if !fulfilled {
+		reason = js.ValueStr(stream)
+		return
+	}
+	var noArguments []i32
+	var context i32
+	context, threw = js.ConstructorNew(js.PropertyGet(page, "AudioContext"), noArguments)
+	if threw {
+		reason = js.ValueStr(context)
+		return
+	}
+	var resumed i32
+	resumed, threw = js.MethodCall(context, "resume", noArguments)
+	var source i32
+	var streamArguments []i32
+	streamArguments = append(streamArguments, stream)
+	source, threw = js.MethodCall(context, "createMediaStreamSource", streamArguments)
+	analyser, threw = js.MethodCall(context, "createAnalyser", noArguments)
+	js.PropertySet(analyser, "fftSize", js.ValueOfI32(sampleCount))
+	var analyserArguments []i32
+	analyserArguments = append(analyserArguments, analyser)
+	var connected i32
+	connected, threw = js.MethodCall(source, "connect", analyserArguments)
+	var lengthArguments []i32
+	lengthArguments = append(lengthArguments, js.ValueOfI32(sampleCount))
+	samplesBuffer, threw = js.ConstructorNew(js.PropertyGet(page, "Float32Array"), lengthArguments)
+	audioContext = context
+	started = true
+	ok = true
+}
+
+// Samples is the newest frame of samples, from -1 to 1, empty before Start.
+func Samples() (samples []f32) { global analyser, samplesBuffer, started
+	if !started {
+		return
+	}
+	var arguments []i32
+	arguments = append(arguments, samplesBuffer)
+	var result i32
+	var threw bool
+	result, threw = js.MethodCall(analyser, "getFloatTimeDomainData", arguments)
+	js.ValueRelease(result)
+	samples = js.ValueF32Slice(samplesBuffer)
+}
+
+// SampleRate is the sample rate of the audio context in Hz, 0 before Start.
+func SampleRate() (rate f64) { global audioContext, started
+	if !started {
+		return
+	}
+	var rateValue i32 = js.PropertyGet(audioContext, "sampleRate")
+	rate = js.ValueF64(rateValue)
+	js.ValueRelease(rateValue)
+}
+
+// Frames is the newest frame as interleaved stereo, left then right for each
+// sample, the shape chaosrack's canvas build takes in chaosrackAudioIn. A
+// microphone is mono here, so both channels hold the same sample. The
+// analyser keeps only its newest window, so frames of two calls may overlap
+// or leave a gap.
+func Frames() (frames []f32) {
+	var samples []f32 = Samples()
+	var count i32 = len(samples)
+	for i := 0; i < count; i++ {
+		frames = append(frames, samples[i])
+		frames = append(frames, samples[i])
+	}
+}

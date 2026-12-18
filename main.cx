@@ -1,0 +1,361 @@
+// chaosrack-cx is the Lorenz model of chaosrack in CX: a ring trail of the
+// attractor drawn as a LINE_STRIP through a GLSL colormap, turned by
+// dragging, with knobs for sigma, rho, beta and the Takens delay. M swaps
+// to a Takens embedding of the live microphone, R clears the trail.
+package main
+
+import "sys/gl"
+import "sys/glfw"
+import "lorenz"
+import "trail"
+import "segment"
+import "takens"
+import "microphone"
+
+var trailCapacity i32 = 3000
+var micSampleCount i32 = 2048
+var stepsPerFrame i32 = 6
+
+var window i32
+var windowWidth f32 = 900.0
+var windowHeight f32 = 700.0
+
+var trailProgram i32
+var overlayProgram i32
+var trailBuffer i32
+var overlayBuffer i32
+
+var yaw f32 = 0.6
+var pitch f32 = -0.35
+var dragging bool
+var dragKnob i32 = -1
+var lastX f32
+var lastY f32
+
+var micMode bool
+var micReason str
+var delaySamples f32 = 12.0
+
+var knobLows []f32 = []f32{1.0, 1.0, 0.1, 1.0}
+var knobHighs []f32 = []f32{30.0, 60.0, 8.0, 64.0}
+var knobDecimals []i32 = []i32{1, 1, 2, 0}
+
+var stateX f64
+var stateY f64
+var stateZ f64
+var ring trail.Ring
+var vertices []f32
+
+const trailVertexShader str = `
+#version 120
+attribute vec3 position;
+attribute float age;
+uniform mat4 view;
+uniform vec3 center;
+uniform float scale;
+uniform float aspect;
+varying float vAge;
+void main() {
+	vec4 p = view * vec4((position - center) * scale, 1.0);
+	vAge = age;
+	gl_Position = vec4(p.x / aspect, p.y, p.z * 0.1, 1.0);
+}
+`
+
+// The colormap is a cosine palette, a + b cos(2 pi (c t + d)), fading to
+// the background with age.
+const trailFragmentShader str = `
+#version 120
+varying float vAge;
+void main() {
+	vec3 color = vec3(0.5) + vec3(0.5) * cos(6.28318 * (vec3(1.0, 1.0, 1.0) * (0.15 + 0.7 * vAge) + vec3(0.0, 0.33, 0.67)));
+	gl_FragColor = vec4(color, 0.15 + 0.85 * vAge);
+}
+`
+
+const overlayVertexShader str = `
+#version 120
+attribute vec2 position;
+void main() {
+	gl_Position = vec4(position, 0.0, 1.0);
+}
+`
+
+const overlayFragmentShader str = `
+#version 120
+uniform vec3 color;
+void main() {
+	gl_FragColor = vec4(color, 1.0);
+}
+`
+
+func shaderCompile(kind i32, source str) (shader i32) {
+	shader = gl.CreateShader(kind)
+	gl.ShaderSource(shader, 1, source)
+	gl.CompileShader(shader)
+}
+
+func programLink(vertexSource str, fragmentSource str, attribute0 str, attribute1 str, attributeCount i32) (program i32) {
+	program = gl.CreateProgram()
+	gl.AttachShader(program, shaderCompile(gl.VERTEX_SHADER, vertexSource))
+	gl.AttachShader(program, shaderCompile(gl.FRAGMENT_SHADER, fragmentSource))
+	gl.BindAttribLocation(program, 0, attribute0)
+	if attributeCount > 1 {
+		gl.BindAttribLocation(program, 1, attribute1)
+	}
+	gl.LinkProgram(program)
+}
+
+// knobValue and knobValueSet read and write the parameter of knob index.
+func knobValue(index i32) (value f32) { global lorenz.Sigma, lorenz.Rho, lorenz.Beta, delaySamples
+	if index == 0 {
+		value = lorenz.Sigma
+	} else if index == 1 {
+		value = lorenz.Rho
+	} else if index == 2 {
+		value = lorenz.Beta
+	} else {
+		value = delaySamples
+	}
+}
+
+func knobValueSet(index i32, value f32) { global lorenz.Sigma, lorenz.Rho, lorenz.Beta, delaySamples, knobLows, knobHighs
+	value = f32.max(knobLows[index], f32.min(knobHighs[index], value))
+	if index == 0 {
+		lorenz.Sigma = value
+	} else if index == 1 {
+		lorenz.Rho = value
+	} else if index == 2 {
+		lorenz.Beta = value
+	} else {
+		delaySamples = i32.f32(f32.i32(value))
+	}
+}
+
+func knobCenter(index i32) (x f32, y f32) {
+	x = -0.72 + i32.f32(index)*0.48
+	y = -0.8
+}
+
+// knobAt is the knob under the point of NDC x, y, or -1.
+func knobAt(x f32, y f32) (index i32) { global windowWidth, windowHeight
+	index = -1
+	var aspect f32 = windowWidth / windowHeight
+	for i := 0; i < 4; i++ {
+		var cx f32
+		var cy f32
+		cx, cy = knobCenter(i)
+		var dx f32 = (x - cx) * aspect
+		var dy f32 = y - cy
+		if dx*dx+dy*dy < 0.12*0.12 {
+			index = i
+		}
+	}
+}
+
+func pointerToNdc(px f64, py f64) (x f32, y f32) { global windowWidth, windowHeight
+	x = f64.f32(px)/windowWidth*2.0 - 1.0
+	y = 1.0 - f64.f32(py)/windowHeight*2.0
+}
+
+func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY
+	if action == glfw.Press {
+		var x f32
+		var y f32
+		x, y = pointerToNdc(px, py)
+		dragging = true
+		dragKnob = knobAt(x, y)
+		lastX = f64.f32(px)
+		lastY = f64.f32(py)
+	} else if action == glfw.Release {
+		dragging = false
+		dragKnob = -1
+	}
+}
+
+func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, yaw, pitch, knobLows, knobHighs
+	if !dragging {
+		return
+	}
+	var dx f32 = f64.f32(px) - lastX
+	var dy f32 = f64.f32(py) - lastY
+	lastX = f64.f32(px)
+	lastY = f64.f32(py)
+	if dragKnob >= 0 {
+		var span f32 = knobHighs[dragKnob] - knobLows[dragKnob]
+		knobValueSet(dragKnob, knobValue(dragKnob)-(dy-dx)*span/300.0)
+		return
+	}
+	yaw = yaw + dx*0.01
+	pitch = f32.max(-1.5, f32.min(1.5, pitch+dy*0.01))
+}
+
+func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global micMode, micReason, ring, micSampleCount
+	if action != glfw.Press {
+		return
+	}
+	if key == 82 {
+		ring = trail.RingClear(ring)
+	}
+	if key == 77 {
+		if !micMode {
+			var ok bool
+			var reason str
+			ok, reason = microphone.Start(micSampleCount)
+			if !ok {
+				micReason = reason
+				printf("microphone: %s\n", reason)
+				return
+			}
+			printf("microphone on\n")
+		}
+		micMode = !micMode
+	}
+}
+
+// viewMatrix is the rotation by yaw about y and then pitch about x, column
+// major as gl.UniformMatrix4fv takes it.
+func viewMatrix() (m []f32) { global yaw, pitch
+	var cy f32 = f32.cos(yaw)
+	var sy f32 = f32.sin(yaw)
+	var cp f32 = f32.cos(pitch)
+	var sp f32 = f32.sin(pitch)
+	m = []f32{cy, sp * sy, 0.0 - cp*sy, 0.0, 0.0, cp, sp, 0.0, sy, 0.0 - sp*cy, cp * cy, 0.0, 0.0, 0.0, 0.0, 1.0}
+}
+
+func trailDraw(count i32, centerZ f32, scale f32) { global trailProgram, trailBuffer, vertices, windowWidth, windowHeight
+	if count < 2 {
+		return
+	}
+	gl.UseProgram(trailProgram)
+	gl.UniformMatrix4fv(gl.GetUniformLocation(trailProgram, "view"), 1, false, viewMatrix())
+	gl.Uniform3f(gl.GetUniformLocation(trailProgram, "center"), 0.0, 0.0, centerZ)
+	gl.Uniform1f(gl.GetUniformLocation(trailProgram, "scale"), scale)
+	gl.Uniform1f(gl.GetUniformLocation(trailProgram, "aspect"), windowWidth/windowHeight)
+	gl.BindBuffer(gl.ARRAY_BUFFER, trailBuffer)
+	gl.BufferData(gl.ARRAY_BUFFER, len(vertices)*4, vertices, gl.DYNAMIC_DRAW)
+	gl.EnableVertexAttribArray(0)
+	gl.VertexAttribPointerI32(0, 3, gl.FLOAT, false, 16, 0)
+	gl.EnableVertexAttribArray(1)
+	gl.VertexAttribPointerI32(1, 1, gl.FLOAT, false, 16, 12)
+	gl.DrawArrays(gl.LINE_STRIP, 0, count)
+}
+
+func overlayDraw(points []f32, mode i32, r f32, g f32, b f32) { global overlayProgram, overlayBuffer
+	if len(points) < 4 {
+		return
+	}
+	gl.UseProgram(overlayProgram)
+	gl.Uniform3f(gl.GetUniformLocation(overlayProgram, "color"), r, g, b)
+	gl.BindBuffer(gl.ARRAY_BUFFER, overlayBuffer)
+	gl.BufferData(gl.ARRAY_BUFFER, len(points)*4, points, gl.DYNAMIC_DRAW)
+	gl.EnableVertexAttribArray(0)
+	gl.VertexAttribPointerI32(0, 2, gl.FLOAT, false, 8, 0)
+	gl.DrawArrays(mode, 0, len(points)/2)
+}
+
+func pairAdd(list []f32, a f32, b f32) (out []f32) {
+	out = append(list, a)
+	out = append(out, b)
+}
+
+// knobsDraw draws each knob as a quad with a ring, a pointer at its value
+// and the value in seven-segment digits below.
+func knobsDraw() { global windowWidth, windowHeight, knobLows, knobHighs, knobDecimals, dragKnob
+	var aspect f32 = windowWidth / windowHeight
+	var quads []f32
+	var lines []f32
+	var active []f32
+	for i := 0; i < 4; i++ {
+		var cx f32
+		var cy f32
+		cx, cy = knobCenter(i)
+		var hx f32 = 0.2 / aspect
+		var hy f32 = 0.17
+		quads = pairAdd(quads, cx-hx, cy-hy)
+		quads = pairAdd(quads, cx+hx, cy-hy)
+		quads = pairAdd(quads, cx+hx, cy+hy)
+		quads = pairAdd(quads, cx-hx, cy-hy)
+		quads = pairAdd(quads, cx+hx, cy+hy)
+		quads = pairAdd(quads, cx-hx, cy+hy)
+		var radius f32 = 0.09
+		for s := 0; s < 24; s++ {
+			var a0 f32 = i32.f32(s) * 6.28318 / 24.0
+			var a1 f32 = i32.f32(s+1) * 6.28318 / 24.0
+			lines = pairAdd(lines, cx+f32.cos(a0)*radius/aspect, cy+0.03+f32.sin(a0)*radius)
+			lines = pairAdd(lines, cx+f32.cos(a1)*radius/aspect, cy+0.03+f32.sin(a1)*radius)
+		}
+		var fraction f32 = (knobValue(i) - knobLows[i]) / (knobHighs[i] - knobLows[i])
+		var angle f32 = 3.927 - fraction*4.712
+		var tipX f32 = cx + f32.cos(angle)*radius/aspect
+		var tipY f32 = cy + 0.03 + f32.sin(angle)*radius
+		if i == dragKnob {
+			active = pairAdd(active, cx, cy+0.03)
+			active = pairAdd(active, tipX, tipY)
+		} else {
+			lines = pairAdd(lines, cx, cy+0.03)
+			lines = pairAdd(lines, tipX, tipY)
+		}
+		lines = segment.NumberAdd(lines, knobValue(i), knobDecimals[i], cx-0.07/aspect, cy-0.14, 0.02/aspect, 0.045)
+	}
+	overlayDraw(quads, gl.TRIANGLES, 0.09, 0.1, 0.14)
+	overlayDraw(lines, gl.LINES, 0.75, 0.82, 0.9)
+	overlayDraw(active, gl.LINES, 1.0, 0.6, 0.2)
+}
+
+func frame() { global stateX, stateY, stateZ, ring, vertices, micMode, delaySamples, stepsPerFrame
+	gl.Clear(gl.COLOR_BUFFER_BIT)
+	if micMode {
+		var samples []f32 = microphone.Samples()
+		var count i32 = takens.Embed(samples, f32.i32(delaySamples), 0.7, vertices)
+		trailDraw(count, 0.0, 1.0)
+	} else {
+		for i := 0; i < stepsPerFrame; i++ {
+			stateX, stateY, stateZ = lorenz.Step(stateX, stateY, stateZ)
+			ring = trail.RingPush(ring, f64.f32(stateX), f64.f32(stateY), f64.f32(stateZ))
+		}
+		vertices = trail.RingVertices(ring, vertices)
+		trailDraw(trail.RingCount(ring), 25.0, 0.032)
+	}
+	knobsDraw()
+}
+
+func main() { global window, windowWidth, windowHeight, trailProgram, overlayProgram, trailBuffer, overlayBuffer, stateX, stateY, stateZ, ring, vertices, trailCapacity, micSampleCount
+	glfw.Init()
+	window = glfw.CreateWindow(f32.i32(windowWidth), f32.i32(windowHeight), "chaosrack-cx")
+	glfw.MakeContextCurrent(window)
+	gl.Init()
+	glfw.SetMouseCallback(window, onMouse)
+	glfw.SetCursorPosCallback(window, onCursor)
+	glfw.SetKeyCallback(window, onKey)
+
+	trailProgram = programLink(trailVertexShader, trailFragmentShader, "position", "age", 2)
+	overlayProgram = programLink(overlayVertexShader, overlayFragmentShader, "position", "", 1)
+	trailBuffer = gl.GenBuffers(1, trailBuffer)
+	overlayBuffer = gl.GenBuffers(1, overlayBuffer)
+
+	stateX = f32.f64(0.1)
+	stateY = f32.f64(0.5)
+	stateZ = f32.f64(-0.6)
+	ring = trail.RingMake(trailCapacity)
+	var size i32 = trailCapacity * 4
+	if micSampleCount > trailCapacity {
+		size = micSampleCount * 4
+	}
+	for i := 0; i < size; i++ {
+		vertices = append(vertices, 0.0)
+	}
+
+	gl.Enable(gl.BLEND)
+	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+	gl.ClearColor(0.02, 0.02, 0.04, 1.0)
+	for !glfw.ShouldClose(window) {
+		var width i32
+		var height i32
+		width, height = glfw.GetFramebufferSize(window)
+		gl.Viewport(0, 0, width, height)
+		frame()
+		glfw.SwapBuffers(window)
+		glfw.PollEvents()
+	}
+}

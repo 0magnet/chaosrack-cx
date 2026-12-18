@@ -1,0 +1,84 @@
+// Package segment draws numbers as seven-segment digits made of line
+// segments, for gl.LINES with 2 floats a vertex.
+package segment
+
+// segmentsOf is the segments a to g of each digit, bit 0 for a.
+func segmentsOf(digit i32) (bits i32) {
+	var table []i32 = []i32{63, 6, 91, 79, 102, 109, 125, 7, 127, 111}
+	bits = table[digit]
+}
+
+func lineAdd(lines []f32, x0 f32, y0 f32, x1 f32, y1 f32) (out []f32) {
+	out = append(lines, x0)
+	out = append(out, y0)
+	out = append(out, x1)
+	out = append(out, y1)
+}
+
+// DigitAdd adds the segments of digit, 0 to 9, or 10 for a minus sign, in
+// a box of width and height from its lower left corner x, y.
+func DigitAdd(lines []f32, digit i32, x f32, y f32, width f32, height f32) (out []f32) {
+	out = lines
+	var bits i32 = 64
+	if digit < 10 {
+		bits = segmentsOf(digit)
+	}
+	var middle f32 = y + height/2.0
+	var top f32 = y + height
+	var right f32 = x + width
+	if bits&1 != 0 {
+		out = lineAdd(out, x, top, right, top)
+	}
+	if bits&2 != 0 {
+		out = lineAdd(out, right, top, right, middle)
+	}
+	if bits&4 != 0 {
+		out = lineAdd(out, right, middle, right, y)
+	}
+	if bits&8 != 0 {
+		out = lineAdd(out, x, y, right, y)
+	}
+	if bits&16 != 0 {
+		out = lineAdd(out, x, middle, x, y)
+	}
+	if bits&32 != 0 {
+		out = lineAdd(out, x, top, x, middle)
+	}
+	if bits&64 != 0 {
+		out = lineAdd(out, x, middle, right, middle)
+	}
+}
+
+// NumberAdd adds value with decimals digits after the point, from its
+// lower left corner, each digit width by height with a gap of width/2.
+func NumberAdd(lines []f32, value f32, decimals i32, x f32, y f32, width f32, height f32) (out []f32) {
+	out = lines
+	var scale f32 = 1.0
+	for i := 0; i < decimals; i++ {
+		scale = scale * 10.0
+	}
+	var negative bool = value < 0.0
+	if negative {
+		value = 0.0 - value
+	}
+	var number i32 = f32.i32(value*scale + 0.5)
+	var digits []i32
+	for number > 0 || len(digits) <= decimals {
+		digits = append(digits, number%10)
+		number = number / 10
+	}
+	var at f32 = x
+	var step f32 = width * 1.5
+	if negative {
+		out = DigitAdd(out, 10, at, y, width, height)
+		at = at + step
+	}
+	for i := len(digits) - 1; i >= 0; i-- {
+		out = DigitAdd(out, digits[i], at, y, width, height)
+		at = at + step
+		if i == decimals && decimals > 0 {
+			out = lineAdd(out, at-width*0.35, y, at-width*0.25, y)
+			out = lineAdd(out, at-width*0.35, y, at-width*0.35, y+height*0.08)
+		}
+	}
+}

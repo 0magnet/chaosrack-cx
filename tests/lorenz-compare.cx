@@ -1,0 +1,19 @@
+// Prints the first steps of the Lorenz integrator from chaosrack's initial
+// condition, one coordinate a line, for tests/lorenz-compare.sh to compare
+// with chaosrack's Go.
+package main
+
+import "lorenz"
+
+func main() {
+	var x f64 = f32.f64(0.1)
+	var y f64 = f32.f64(0.5)
+	var z f64 = f32.f64(-0.6)
+	var step i32
+	for step = 0; step < 20000; step++ {
+		x, y, z = lorenz.Step(x, y, z)
+		f64.print(x)
+		f64.print(y)
+		f64.print(z)
+	}
+}

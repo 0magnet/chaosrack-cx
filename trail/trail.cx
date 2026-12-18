@@ -1,0 +1,63 @@
+// Package trail keeps the newest points of a path in a ring and lays them
+// out as vertices for a LINE_STRIP, oldest first.
+package trail
+
+// Ring holds up to capacity points, x y z each, written at head.
+type Ring struct {
+	points []f32
+	capacity i32
+	count i32
+	head i32
+}
+
+// RingMake returns an empty ring of capacity points.
+func RingMake(capacity i32) (ring Ring) {
+	var points []f32
+	for i := 0; i < capacity*3; i++ {
+		points = append(points, 0.0)
+	}
+	ring = Ring{points: points, capacity: capacity, count: 0, head: 0}
+}
+
+// RingPush adds a point, dropping the oldest once the ring is full.
+func RingPush(ring Ring, x f32, y f32, z f32) (out Ring) {
+	out = ring
+	out.points[out.head*3] = x
+	out.points[out.head*3+1] = y
+	out.points[out.head*3+2] = z
+	out.head = (out.head + 1) % out.capacity
+	if out.count < out.capacity {
+		out.count = out.count + 1
+	}
+}
+
+// RingClear forgets every point.
+func RingClear(ring Ring) (out Ring) {
+	out = ring
+	out.count = 0
+	out.head = 0
+}
+
+// RingCount is the number of points held.
+func RingCount(ring Ring) (count i32) {
+	count = ring.count
+}
+
+// RingVertices writes the points oldest first into vertices, x y z and the
+// age, 0 for the oldest and 1 for the newest, which the shader colors by.
+// vertices must hold 4 floats a point of the capacity.
+func RingVertices(ring Ring, vertices []f32) (out []f32) {
+	out = vertices
+	var start i32 = (ring.head - ring.count + ring.capacity) % ring.capacity
+	var last f32 = i32.f32(ring.count - 1)
+	if last < 1.0 {
+		last = 1.0
+	}
+	for i := 0; i < ring.count; i++ {
+		var at i32 = (start + i) % ring.capacity
+		out[i*4] = ring.points[at*3]
+		out[i*4+1] = ring.points[at*3+1]
+		out[i*4+2] = ring.points[at*3+2]
+		out[i*4+3] = i32.f32(i) / last
+	}
+}
