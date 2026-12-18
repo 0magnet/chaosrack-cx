@@ -19,9 +19,13 @@ Models of [chaosrack](https://github.com/0magnet/chaosrack) in
 - `microphone` reads the microphone of the page through `sys/js`:
   getUserMedia and an AnalyserNode whose time domain data is each frame's
   samples as `[]f32`.
-- `takens` is the CPU's part of the delay embedding of those samples, the
-  point (s(t), s(t - delay), s(t - 2 delay)), which the GPU builds from the
-  samples.
+- `takens` is the CPU's part of the delay embeddings of those samples, the
+  point (s(t), s(t - delay), s(t - 2 delay)), and of their polar form, which
+  bends the length of each point by one of chaosrack's four radius maps and
+  keeps its direction. The GPU builds the points from the samples. A sample
+  of 1 is GAIN world units, and the camera is fitted at chaosrack's GAIN of
+  10, so GAIN past it magnifies the figure. chaosrack's Catmull-Rom
+  smoothing between samples is not ported.
 - `main.cx` draws the model through a GLSL cosine colormap that fades with
   age, turns it by dragging, fits the camera to the trail after a switch,
   and draws the panel as GL quads and lines: a button for each model along
@@ -33,13 +37,17 @@ Open the [CX playground](https://skycoin.github.io/skycoin-cx-playground/),
 pick `chaosrack` from the Games group of the example list and press Run.
 
 - Click a button along the top to pick a model: Lorenz, Rössler, Thomas,
-  Aizawa or Takens. Keys 1 to 4 pick the flows.
+  Aizawa, Takens or Polar. Keys 1 to 4 pick the flows.
 - Drag a knob up or down to change its value. A flow's knobs are its step
   size and its parameters.
 - Drag the picture to turn it. F fits the camera to the trail again.
-- M picks the Takens embedding of the microphone, which asks the browser for
-  the microphone, and M again goes back to the model before it. Its knob is
-  the delay in samples.
+- M picks the Takens embedding of the microphone and P its polar
+  embedding, which ask the browser for the microphone, and the same key
+  again goes back to the model before. Takens has knobs for the delay in
+  samples and GAIN. Polar adds MAP, its radius map (0 tanh, 1 algebraic,
+  2 decibels, 3 the sphere), and DRIVE, how hard the length is pushed into
+  the map. A microphone is one channel, so chaosrack's Stereo embedding is
+  not here.
 - R clears the trail.
 
 The playground keeps a copy in `examples/games/chaosrack`. It needs the cx of

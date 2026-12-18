@@ -1,6 +1,7 @@
 // chaosrack-cx is models of chaosrack in CX: the Lorenz, Rössler, Thomas and
 // Aizawa flows as a ring trail drawn as a LINE_STRIP through a GLSL
-// colormap, and the Takens embedding of the microphone. A row of buttons
+// colormap, and the Takens and polar embeddings of the microphone. A row of
+// buttons
 // picks the model and a row of knobs turns its parameters. Dragging the
 // picture turns it.
 package main
@@ -36,6 +37,10 @@ var yaw f32 = 0.6
 var pitch f32 = -0.35
 var dragging bool
 var dragKnob i32 = -1
+
+// dragValue is the value the dragged knob has been turned to, kept apart
+// from the parameter so a knob of whole numbers turns in small steps too.
+var dragValue f32
 var lastX f32
 var lastY f32
 
@@ -43,6 +48,7 @@ var lastY f32
 // is not drawn from the microphone, which M goes back to.
 var model i32 = catalog.Lorenz
 var pictureModel i32 = catalog.Lorenz
+var microphoneOn bool
 
 var stateX f64
 var stateY f64
@@ -57,6 +63,11 @@ var centerZ f32 = 25.0
 var viewScale f32 = 0.032
 var fitNext i32 = 300
 var ring trail.Ring
+
+// The embeddings' camera is fitted to chaosrack's extent for the first
+// window of sound after a switch.
+var audioScale f32 = 0.04
+var audioFitPending bool = true
 
 // The row of buttons along the top and the row of knobs along the bottom,
 // in NDC.
@@ -96,9 +107,11 @@ void main() {
 }
 `
 
-// The delay embedding is built on the GPU: the samples go up once and the
+// The delay embeddings are built on the GPU: the samples go up once and the
 // three coordinates are three attributes reading them delay samples apart.
-// index is a static attribute counting the points.
+// index is a static attribute counting the points. The polar embedding
+// bends each point's length r to radius(r) and keeps its direction, by the
+// maps of chaosrack's pkg/takens/polar.go, map 0 to 3.
 const embedVertexShader str = `
 #version 120
 attribute float s0;
@@ -107,11 +120,30 @@ attribute float s2;
 attribute float index;
 uniform mat4 view;
 uniform float gain;
+uniform float scale;
 uniform float aspect;
 uniform float count;
+uniform float polarMap;
+uniform float drive;
 varying float vAge;
+float radius(float r) {
+	if (polarMap < 0.5) {
+		float e = exp(-2.0 * drive * r);
+		return (1.0 - e) / (1.0 + e);
+	} else if (polarMap < 1.5) {
+		return 1.0 - 1.0 / (1.0 + drive * r);
+	} else if (polarMap < 2.5) {
+		return clamp(1.0 + log(r) / (2.302585 * drive), 0.0, 1.0);
+	}
+	return 1.0;
+}
 void main() {
-	vec4 p = view * vec4(vec3(s0, s1, s2) * gain, 1.0);
+	vec3 v = vec3(s0, s1, s2);
+	if (polarMap >= 0.0) {
+		float r = length(v);
+		v = r > 0.0 ? v * radius(r) / r : vec3(0.0);
+	}
+	vec4 p = view * vec4(v * gain * scale, 1.0);
 	vAge = index / max(count - 1.0, 1.0);
 	gl_Position = vec4(p.x / aspect, p.y + 0.1, p.z * 0.1, 1.0);
 }
@@ -237,7 +269,7 @@ func pointerToNdc(px f64, py f64) (x f32, y f32) { global windowWidth, windowHei
 	y = 1.0 - f64.f32(py)/windowHeight*2.0
 }
 
-func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, panelChanged
+func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, panelChanged, dragValue, model
 	if action == glfw.Press {
 		var x f32
 		var y f32
@@ -249,6 +281,9 @@ func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f6
 		}
 		dragging = true
 		dragKnob = knobAt(x, y)
+		if dragKnob >= 0 {
+			dragValue = catalog.ParamValue(model, dragKnob)
+		}
 		panelChanged = true
 		lastX = f64.f32(px)
 		lastY = f64.f32(py)
@@ -259,7 +294,7 @@ func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f6
 	}
 }
 
-func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, yaw, pitch, model, panelChanged
+func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, yaw, pitch, model, panelChanged, dragValue
 	if !dragging {
 		return
 	}
@@ -271,7 +306,8 @@ func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY
 		var low f32
 		var high f32
 		low, high = catalog.ParamRange(model, dragKnob)
-		catalog.ParamSet(model, dragKnob, catalog.ParamValue(model, dragKnob)-(dy-dx)*(high-low)/300.0)
+		dragValue = f32.max(low, f32.min(high, dragValue-(dy-dx)*(high-low)/300.0))
+		catalog.ParamSet(model, dragKnob, dragValue)
 		panelChanged = true
 		return
 	}
@@ -282,7 +318,7 @@ func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY
 // modelSelect draws next from now on. A flow starts again from its initial
 // condition with an empty trail, and the microphone is asked for the first
 // time a model needs it.
-func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ, ring, fitNext, micSampleCount, panelChanged
+func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ, ring, fitNext, micSampleCount, panelChanged, audioFitPending, microphoneOn
 	if catalog.Audio(next) {
 		var ok bool
 		var reason str
@@ -291,7 +327,10 @@ func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ,
 			printf("microphone: %s\n", reason)
 			return
 		}
-		printf("microphone on\n")
+		if !microphoneOn {
+			printf("microphone on\n")
+			microphoneOn = true
+		}
 	} else {
 		pictureModel = next
 	}
@@ -301,27 +340,37 @@ func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ,
 	}
 	ring = trail.RingClear(ring)
 	fitNext = 300
+	audioFitPending = true
 	panelChanged = true
 }
 
-// Keys: 1 to 4 pick a flow, M the Takens embedding and back, R clears the
-// trail and F fits the camera to it again.
-func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global model, pictureModel, ring
+// Keys: 1 to 4 pick a flow, M the Takens embedding and P the polar one, and
+// again back to the model before, R clears the trail and F fits the camera
+// again.
+func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global model, pictureModel, ring, audioFitPending
 	if action != glfw.Press {
 		return
 	}
 	if key >= 49 && key < 49+flow.Count {
 		modelSelect(key - 49)
-	} else if key == 77 {
-		if catalog.Audio(model) {
+	} else if key == 77 || key == 80 {
+		var embedding i32 = catalog.Takens
+		if key == 80 {
+			embedding = catalog.Polar
+		}
+		if model == embedding {
 			modelSelect(pictureModel)
 		} else {
-			modelSelect(catalog.Takens)
+			modelSelect(embedding)
 		}
 	} else if key == 82 {
 		ring = trail.RingClear(ring)
 	} else if key == 70 {
-		viewFit()
+		if catalog.Audio(model) {
+			audioFitPending = true
+		} else {
+			viewFit()
+		}
 	}
 }
 
@@ -372,9 +421,10 @@ func ringDraw(points trail.Ring, mode i32, lookX f32, lookY f32, lookZ f32, scal
 	gl.BindVertexArray(0)
 }
 
-// embedDraw draws the delay embedding of samples at delay, each sample
-// scaled by gain.
-func embedDraw(samples []f32, delay i32, gain f32) { global embedProgram, embedArray, sampleBuffer, windowWidth, windowHeight
+// embedDraw draws the delay embedding of samples at delay, a sample of 1
+// at gain world units and the world at scale, bent by polarMap, or as it
+// is when polarMap is -1.
+func embedDraw(samples []f32, delay i32, gain f32, scale f32, polarMap f32, drive f32) { global embedProgram, embedArray, sampleBuffer, windowWidth, windowHeight
 	var count i32 = takens.PointCount(samples, delay)
 	if count < 2 {
 		return
@@ -382,6 +432,9 @@ func embedDraw(samples []f32, delay i32, gain f32) { global embedProgram, embedA
 	gl.UseProgram(embedProgram)
 	gl.UniformMatrix4fv(gl.GetUniformLocation(embedProgram, "view"), 1, false, viewMatrix())
 	gl.Uniform1f(gl.GetUniformLocation(embedProgram, "gain"), gain)
+	gl.Uniform1f(gl.GetUniformLocation(embedProgram, "scale"), scale)
+	gl.Uniform1f(gl.GetUniformLocation(embedProgram, "polarMap"), polarMap)
+	gl.Uniform1f(gl.GetUniformLocation(embedProgram, "drive"), drive)
 	gl.Uniform1f(gl.GetUniformLocation(embedProgram, "aspect"), windowWidth/windowHeight)
 	gl.Uniform1f(gl.GetUniformLocation(embedProgram, "count"), i32.f32(count))
 	gl.BindVertexArray(embedArray)
@@ -552,11 +605,23 @@ func viewFit() { global ring, centerX, centerY, centerZ, viewScale
 	}
 }
 
-func frame() { global stateX, stateY, stateZ, ring, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitNext, trailCapacity, catalog.Delay
+func frame() { global stateX, stateY, stateZ, ring, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitNext, trailCapacity, catalog.Delay, catalog.TakensGain, catalog.PolarGain, catalog.PolarMap, catalog.PolarDrive, audioScale, audioFitPending
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	if catalog.Audio(model) {
 		var samples []f32 = microphone.Samples()
-		embedDraw(samples, f32.i32(catalog.Delay), takens.Gain(samples, 0.7))
+		var polar bool = model == catalog.Polar
+		if audioFitPending {
+			var peak f32 = takens.Peak(samples)
+			if peak > 0.0 {
+				audioScale = 0.75 / takens.FitExtent(polar, peak)
+				audioFitPending = false
+			}
+		}
+		if polar {
+			embedDraw(samples, f32.i32(catalog.Delay), catalog.PolarGain, audioScale, catalog.PolarMap, catalog.PolarDrive)
+		} else {
+			embedDraw(samples, f32.i32(catalog.Delay), catalog.TakensGain, audioScale, -1.0, 0.0)
+		}
 	} else {
 		for i := 0; i < stepsPerFrame; i++ {
 			stateX, stateY, stateZ = flow.Step(model, stateX, stateY, stateZ)

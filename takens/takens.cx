@@ -1,12 +1,26 @@
-// Package takens holds what the CPU does for a delay embedding of a signal,
-// the point (s(t), s(t - delay), s(t - 2 delay)) for each t, after Takens'
-// theorem. The GPU builds the points from the samples.
+// Package takens holds what the CPU does for the delay embeddings of a
+// signal, the point (s(t), s(t - delay), s(t - 2 delay)) for each t, after
+// Takens' theorem, and its polar form. The GPU builds the points from the
+// samples. The scales are chaosrack's (pkg/attractor/audiofig.go): a sample
+// of 1 is GAIN world units, and the camera is fitted at GainFit.
 package takens
 
-// Gain is the scale that draws the largest sample at size, or a quiet
-// signal under 0.05 as if 0.05 were its peak, so silence stays small.
-func Gain(samples []f32, size f32) (gain f32) {
-	var peak f32 = 0.05
+// GainFit is the GAIN the camera is fitted at, the knobs' default. GAIN
+// past it magnifies the figure rather than moving the camera.
+const GainFit = 10
+
+// The radius maps of the polar embedding, in knob order
+// (pkg/takens/polar.go of chaosrack).
+const (
+	PolarTanh = iota
+	PolarAlgebraic
+	PolarLog
+	PolarUnit
+	PolarCount
+)
+
+// Peak is the largest magnitude of samples.
+func Peak(samples []f32) (peak f32) {
 	for i := 0; i < len(samples); i++ {
 		var magnitude f32 = samples[i]
 		if magnitude < 0.0 {
@@ -16,7 +30,25 @@ func Gain(samples []f32, size f32) (gain f32) {
 			peak = magnitude
 		}
 	}
-	gain = size / peak
+}
+
+// FitLevel is the share of full scale the camera is fitted to for a first
+// window peaking at peak: three times the peak, so passages up to three
+// times louder stay on screen, and never less than a sixteenth or more than
+// all of it. AudioFitLevel of chaosrack.
+func FitLevel(peak f32) (level f32) {
+	level = f32.min(f32.max(3.0*peak, 1.0/16.0), 1.0)
+}
+
+// FitExtent is the largest coordinate the camera is fitted to: for Takens
+// the corner of the cube at GainFit, sqrt 3 of it, at the level of peak,
+// and for the polar embedding GainFit itself, since its radius map keeps
+// every point in the ball of radius GAIN.
+func FitExtent(polar bool, peak f32) (extent f32) {
+	extent = i32.f32(GainFit)
+	if !polar {
+		extent = extent * 1.7320508 * FitLevel(peak)
+	}
 }
 
 // PointCount is how many points samples embed at delay.
