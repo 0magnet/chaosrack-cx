@@ -1,6 +1,7 @@
 // Package catalog is what the model selector offers: each model's name and
 // the parameters its knobs turn, with chaosrack's ranges
-// (pkg/dynamics/params.go). The flows come first, numbered as in flow.
+// (pkg/dynamics/params.go). The flows come first, numbered as in flow, then
+// the maps of the plane, numbered from flow.Count as in planemap.
 package catalog
 
 import "flow"
@@ -8,12 +9,16 @@ import "lorenz"
 import "rossler"
 import "thomas"
 import "aizawa"
+import "henon"
+import "clifford"
 
 const (
 	Lorenz = iota
 	Rossler
 	Thomas
 	Aizawa
+	Henon
+	Clifford
 	Takens
 	Polar
 	Count
@@ -34,6 +39,12 @@ func Flow(model i32) (yes bool) {
 	yes = model < flow.Count
 }
 
+// Map reports whether model is a map of the plane, iterated by planemap
+// as number model - flow.Count.
+func Map(model i32) (yes bool) {
+	yes = model == Henon || model == Clifford
+}
+
 // Audio reports whether model is drawn from the microphone.
 func Audio(model i32) (yes bool) {
 	yes = model == Takens || model == Polar
@@ -48,6 +59,10 @@ func Name(model i32) (name str) {
 		name = "THOMAS"
 	} else if model == Aizawa {
 		name = "AIZAWA"
+	} else if model == Henon {
+		name = "HENON"
+	} else if model == Clifford {
+		name = "CLIFFORD"
 	} else if model == Takens {
 		name = "TAKENS"
 	} else if model == Polar {
@@ -62,6 +77,8 @@ func ParamCount(model i32) (count i32) {
 		count = 2
 	} else if model == Aizawa {
 		count = 7
+	} else if model == Henon {
+		count = 2
 	} else if model == Takens {
 		count = 2
 	} else if model == Polar {
@@ -93,6 +110,32 @@ func paramRow(model i32, index i32) (label str, low f32, high f32, decimals i32)
 			high = 50.0
 			decimals = 1
 		}
+		return
+	}
+	if model == Henon {
+		label = "A"
+		low = 0.1
+		high = 1.45
+		decimals = 3
+		if index == 1 {
+			label = "B"
+			low = 0.01
+			high = 0.4
+		}
+		return
+	}
+	if model == Clifford {
+		label = "A"
+		if index == 1 {
+			label = "B"
+		} else if index == 2 {
+			label = "C"
+		} else if index == 3 {
+			label = "D"
+		}
+		low = -3.0
+		high = 3.0
+		decimals = 2
 		return
 	}
 	if index == 0 {
@@ -189,7 +232,7 @@ func ParamDecimals(model i32, index i32) (decimals i32) {
 }
 
 // ParamValue is the value of knob index of model.
-func ParamValue(model i32, index i32) (value f32) { global Delay, TakensGain, PolarGain, PolarMap, PolarDrive, lorenz.StepSize, lorenz.Sigma, lorenz.Rho, lorenz.Beta, rossler.StepSize, rossler.A, rossler.B, rossler.C, thomas.StepSize, thomas.B, aizawa.StepSize, aizawa.A, aizawa.B, aizawa.C, aizawa.D, aizawa.E, aizawa.F
+func ParamValue(model i32, index i32) (value f32) { global Delay, TakensGain, PolarGain, PolarMap, PolarDrive, lorenz.StepSize, lorenz.Sigma, lorenz.Rho, lorenz.Beta, rossler.StepSize, rossler.A, rossler.B, rossler.C, thomas.StepSize, thomas.B, aizawa.StepSize, aizawa.A, aizawa.B, aizawa.C, aizawa.D, aizawa.E, aizawa.F, henon.A, henon.B, clifford.A, clifford.B, clifford.C, clifford.D
 	if Audio(model) {
 		var knob i32 = audioKnob(model, index)
 		if knob == 0 {
@@ -226,6 +269,20 @@ func ParamValue(model i32, index i32) (value f32) { global Delay, TakensGain, Po
 		if index == 1 {
 			value = thomas.B
 		}
+	} else if model == Henon {
+		value = henon.A
+		if index == 1 {
+			value = henon.B
+		}
+	} else if model == Clifford {
+		value = clifford.A
+		if index == 1 {
+			value = clifford.B
+		} else if index == 2 {
+			value = clifford.C
+		} else if index == 3 {
+			value = clifford.D
+		}
 	} else if model == Aizawa {
 		value = aizawa.StepSize
 		if index == 1 {
@@ -245,7 +302,7 @@ func ParamValue(model i32, index i32) (value f32) { global Delay, TakensGain, Po
 }
 
 // ParamSet sets knob index of model to value, held to its range.
-func ParamSet(model i32, index i32, value f32) { global Delay, TakensGain, PolarGain, PolarMap, PolarDrive, lorenz.StepSize, lorenz.Sigma, lorenz.Rho, lorenz.Beta, rossler.StepSize, rossler.A, rossler.B, rossler.C, thomas.StepSize, thomas.B, aizawa.StepSize, aizawa.A, aizawa.B, aizawa.C, aizawa.D, aizawa.E, aizawa.F
+func ParamSet(model i32, index i32, value f32) { global Delay, TakensGain, PolarGain, PolarMap, PolarDrive, lorenz.StepSize, lorenz.Sigma, lorenz.Rho, lorenz.Beta, rossler.StepSize, rossler.A, rossler.B, rossler.C, thomas.StepSize, thomas.B, aizawa.StepSize, aizawa.A, aizawa.B, aizawa.C, aizawa.D, aizawa.E, aizawa.F, henon.A, henon.B, clifford.A, clifford.B, clifford.C, clifford.D
 	var low f32
 	var high f32
 	low, high = ParamRange(model, index)
@@ -288,6 +345,22 @@ func ParamSet(model i32, index i32, value f32) { global Delay, TakensGain, Polar
 			thomas.StepSize = value
 		} else {
 			thomas.B = value
+		}
+	} else if model == Henon {
+		if index == 0 {
+			henon.A = value
+		} else {
+			henon.B = value
+		}
+	} else if model == Clifford {
+		if index == 0 {
+			clifford.A = value
+		} else if index == 1 {
+			clifford.B = value
+		} else if index == 2 {
+			clifford.C = value
+		} else {
+			clifford.D = value
 		}
 	} else if model == Aizawa {
 		if index == 0 {

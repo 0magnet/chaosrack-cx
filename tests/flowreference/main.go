@@ -1,10 +1,13 @@
 // Command flowreference prints the states chaosrack's trajectory of a flow
 // gives for the first N RK4 steps from its initial condition, no transient,
-// one coordinate a line as tests/flow-compare.cx prints them.
-// Usage: flowreference model steps
+// one coordinate a line as tests/flow-compare.cx prints them. With -map it
+// prints the first N iterates of a map, x and y, as tests/map-compare.cx
+// prints them.
+// Usage: flowreference [-map] model steps
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"strconv"
@@ -13,8 +16,22 @@ import (
 )
 
 func main() {
-	model := os.Args[1]
-	steps, _ := strconv.Atoi(os.Args[2])
+	iterates := flag.Bool("map", false, "the model is a map")
+	flag.Parse()
+	model := flag.Arg(0)
+	steps, _ := strconv.Atoi(flag.Arg(1))
+	if *iterates {
+		points := dynamics.MapPoints(model, steps)
+		if len(points) < steps {
+			fmt.Fprintln(os.Stderr, "no map", model)
+			os.Exit(1)
+		}
+		for _, p := range points {
+			fmt.Println(strconv.FormatFloat(p[0], 'g', -1, 64))
+			fmt.Println(strconv.FormatFloat(p[1], 'g', -1, 64))
+		}
+		return
+	}
 	dt, _, ok := dynamics.FlowFor(model)
 	if !ok {
 		fmt.Fprintln(os.Stderr, "no flow", model)

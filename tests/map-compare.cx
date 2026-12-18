@@ -1,0 +1,21 @@
+// Prints the first iterates of a map of the plane from its seed, as
+// chaosrack seeds it, x and y a line each, for tests/map-compare.sh to
+// compare with chaosrack's Go. The script sets compareModel to the map's
+// number.
+package main
+
+import "planemap"
+
+const compareModel = 0
+const compareSteps = 20000
+
+func main() {
+	var x f64
+	var y f64
+	x, y = planemap.Seed(compareModel)
+	for step := 0; step < compareSteps; step++ {
+		x, y = planemap.Step(compareModel, x, y)
+		f64.print(x)
+		f64.print(y)
+	}
+}

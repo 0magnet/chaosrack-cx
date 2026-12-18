@@ -1,15 +1,16 @@
 // chaosrack-cx is models of chaosrack in CX: the Lorenz, Rössler, Thomas and
 // Aizawa flows as a ring trail drawn as a LINE_STRIP through a GLSL
-// colormap, and the Takens and polar embeddings of the microphone. A row of
-// buttons
-// picks the model and a row of knobs turns its parameters. Dragging the
-// picture turns it.
+// colormap, the Hénon and Clifford maps as the points of an orbit, and the
+// Takens and polar embeddings of the microphone. A row of buttons picks the
+// model and a row of knobs turns its parameters. Dragging the picture turns
+// it.
 package main
 
 import "sys/gl"
 import "sys/glfw"
 import "catalog"
 import "flow"
+import "planemap"
 import "trail"
 import "segment"
 import "takens"
@@ -18,6 +19,8 @@ import "microphone"
 var trailCapacity i32 = 3000
 var micSampleCount i32 = 2048
 var stepsPerFrame i32 = 6
+var mapCapacity i32 = 12000
+var mapStepsPerFrame i32 = 120
 
 var window i32
 var windowWidth f32 = 900.0
@@ -63,6 +66,12 @@ var centerZ f32 = 25.0
 var viewScale f32 = 0.032
 var fitNext i32 = 300
 var ring trail.Ring
+
+// A map of the plane is drawn as the points of its orbit, the newest
+// mapCapacity of them, from mapX, mapY.
+var mapRing trail.Ring
+var mapX f64
+var mapY f64
 
 // The embeddings' camera is fitted to chaosrack's extent for the first
 // window of sound after a switch.
@@ -308,6 +317,9 @@ func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY
 		low, high = catalog.ParamRange(model, dragKnob)
 		dragValue = f32.max(low, f32.min(high, dragValue-(dy-dx)*(high-low)/300.0))
 		catalog.ParamSet(model, dragKnob, dragValue)
+		if catalog.Map(model) {
+			mapRestart()
+		}
 		panelChanged = true
 		return
 	}
@@ -315,10 +327,18 @@ func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY
 	pitch = f32.max(-1.5, f32.min(1.5, pitch+dy*0.01))
 }
 
+// mapRestart starts the orbit of the map drawn again from its seed with no
+// points, as chaosrack does when a map's parameter changes, since an orbit
+// belongs to the parameters that made it.
+func mapRestart() { global model, mapX, mapY, mapRing
+	mapX, mapY = planemap.Seed(model - flow.Count)
+	mapRing = trail.RingClear(mapRing)
+}
+
 // modelSelect draws next from now on. A flow starts again from its initial
 // condition with an empty trail, and the microphone is asked for the first
 // time a model needs it.
-func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ, ring, fitNext, micSampleCount, panelChanged, audioFitPending, microphoneOn
+func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ, ring, fitNext, micSampleCount, panelChanged, audioFitPending, microphoneOn, yaw, pitch
 	if catalog.Audio(next) {
 		var ok bool
 		var reason str
@@ -337,6 +357,10 @@ func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ,
 	model = next
 	if catalog.Flow(model) {
 		stateX, stateY, stateZ = flow.Start(model)
+	} else if catalog.Map(model) {
+		mapRestart()
+		yaw = 0.0
+		pitch = 0.0
 	}
 	ring = trail.RingClear(ring)
 	fitNext = 300
@@ -344,14 +368,14 @@ func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ,
 	panelChanged = true
 }
 
-// Keys: 1 to 4 pick a flow, M the Takens embedding and P the polar one, and
-// again back to the model before, R clears the trail and F fits the camera
-// again.
-func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global model, pictureModel, ring, audioFitPending
+// Keys: 1 to 6 pick a flow or a map, M the Takens embedding and P the polar
+// one, and the same key again goes back to the model before, R clears the
+// trail and F fits the camera again.
+func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global model, pictureModel, ring, audioFitPending, mapRing, fitNext
 	if action != glfw.Press {
 		return
 	}
-	if key >= 49 && key < 49+flow.Count {
+	if key >= 49 && key < 49+flow.Count+planemap.Count {
 		modelSelect(key - 49)
 	} else if key == 77 || key == 80 {
 		var embedding i32 = catalog.Takens
@@ -365,11 +389,12 @@ func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global model,
 		}
 	} else if key == 82 {
 		ring = trail.RingClear(ring)
+		mapRing = trail.RingClear(mapRing)
 	} else if key == 70 {
 		if catalog.Audio(model) {
 			audioFitPending = true
 		} else {
-			viewFit()
+			fitNext = 1
 		}
 	}
 }
@@ -462,14 +487,14 @@ func overlayDraw(points []f32, mode i32, r f32, g f32, b f32) { global overlayPr
 
 // arraysMake makes the vertex arrays of the three programs and the buffers
 // they read.
-func arraysMake() { global ringArray, ringBuffer, embedArray, sampleBuffer, overlayArray, overlayBuffer, trailCapacity, micSampleCount
+func arraysMake() { global ringArray, ringBuffer, embedArray, sampleBuffer, overlayArray, overlayBuffer, trailCapacity, micSampleCount, mapCapacity
 	ringArray = gl.GenVertexArrays(1, ringArray)
 	gl.BindVertexArray(ringArray)
 	ringBuffer = gl.GenBuffers(1, ringBuffer)
 	gl.BindBuffer(gl.ARRAY_BUFFER, ringBuffer)
 	gl.EnableVertexAttribArray(0)
 	gl.VertexAttribPointerI32(0, 3, gl.FLOAT, false, 12, 0)
-	countingBufferBind(trailCapacity + 1)
+	countingBufferBind(i32.max(trailCapacity, mapCapacity) + 1)
 	gl.EnableVertexAttribArray(1)
 	gl.VertexAttribPointerI32(1, 1, gl.FLOAT, false, 4, 0)
 
@@ -586,16 +611,16 @@ func panelDraw() { global panelChanged, panelQuads, panelLit, panelLines, panelA
 	overlayDraw(panelActive, gl.LINES, 1.0, 0.6, 0.2)
 }
 
-// viewFit centers the camera on the trail's box and scales its longest
+// viewFit centers the camera on the box of points and scales its longest
 // side to 1.5 of the NDC, which leaves room for turning it.
-func viewFit() { global ring, centerX, centerY, centerZ, viewScale
+func viewFit(points trail.Ring) { global centerX, centerY, centerZ, viewScale
 	var lowX f32
 	var lowY f32
 	var lowZ f32
 	var highX f32
 	var highY f32
 	var highZ f32
-	lowX, lowY, lowZ, highX, highY, highZ = trail.RingBounds(ring)
+	lowX, lowY, lowZ, highX, highY, highZ = trail.RingBounds(points)
 	centerX = (lowX + highX) / 2.0
 	centerY = (lowY + highY) / 2.0
 	centerZ = (lowZ + highZ) / 2.0
@@ -605,7 +630,7 @@ func viewFit() { global ring, centerX, centerY, centerZ, viewScale
 	}
 }
 
-func frame() { global stateX, stateY, stateZ, ring, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitNext, trailCapacity, catalog.Delay, catalog.TakensGain, catalog.PolarGain, catalog.PolarMap, catalog.PolarDrive, audioScale, audioFitPending
+func frame() { global stateX, stateY, stateZ, ring, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitNext, mapX, mapY, mapRing, mapStepsPerFrame, catalog.Delay, catalog.TakensGain, catalog.PolarGain, catalog.PolarMap, catalog.PolarDrive, audioScale, audioFitPending
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	if catalog.Audio(model) {
 		var samples []f32 = microphone.Samples()
@@ -623,26 +648,39 @@ func frame() { global stateX, stateY, stateZ, ring, stepsPerFrame, model, center
 			embedDraw(samples, f32.i32(catalog.Delay), catalog.TakensGain, audioScale, -1.0, 0.0)
 		}
 	} else {
-		for i := 0; i < stepsPerFrame; i++ {
-			stateX, stateY, stateZ = flow.Step(model, stateX, stateY, stateZ)
-			ring = trail.RingPush(ring, f64.f32(stateX), f64.f32(stateY), f64.f32(stateZ))
+		var points trail.Ring = ring
+		var mode i32 = gl.LINE_STRIP
+		if catalog.Map(model) {
+			for i := 0; i < mapStepsPerFrame; i++ {
+				mapX, mapY = planemap.Step(model-flow.Count, mapX, mapY)
+				mapRing = trail.RingPush(mapRing, f64.f32(mapX), f64.f32(mapY), 0.0)
+			}
+			points = mapRing
+			mode = gl.POINTS
+		} else {
+			for i := 0; i < stepsPerFrame; i++ {
+				stateX, stateY, stateZ = flow.Step(model, stateX, stateY, stateZ)
+				ring = trail.RingPush(ring, f64.f32(stateX), f64.f32(stateY), f64.f32(stateZ))
+			}
+			points = ring
 		}
-		var count i32 = trail.RingCount(ring)
+		var count i32 = trail.RingCount(points)
+		var capacity i32 = trail.RingCapacity(points)
 		if fitNext > 0 && count >= fitNext {
-			viewFit()
+			viewFit(points)
 			fitNext = fitNext * 3
-			if count == trailCapacity {
+			if count == capacity {
 				fitNext = 0
-			} else if fitNext > trailCapacity {
-				fitNext = trailCapacity
+			} else if fitNext > capacity {
+				fitNext = capacity
 			}
 		}
-		ringDraw(ring, gl.LINE_STRIP, centerX, centerY, centerZ, viewScale)
+		ringDraw(points, mode, centerX, centerY, centerZ, viewScale)
 	}
 	panelDraw()
 }
 
-func main() { global window, windowWidth, windowHeight, ringProgram, embedProgram, overlayProgram, stateX, stateY, stateZ, ring, trailCapacity, model
+func main() { global window, windowWidth, windowHeight, ringProgram, embedProgram, overlayProgram, stateX, stateY, stateZ, ring, trailCapacity, model, mapRing, mapCapacity
 	glfw.Init()
 	window = glfw.CreateWindow(f32.i32(windowWidth), f32.i32(windowHeight), "chaosrack-cx")
 	glfw.MakeContextCurrent(window)
@@ -658,6 +696,7 @@ func main() { global window, windowWidth, windowHeight, ringProgram, embedProgra
 
 	stateX, stateY, stateZ = flow.Start(model)
 	ring = trail.RingMake(trailCapacity)
+	mapRing = trail.RingMake(mapCapacity)
 
 	gl.Enable(gl.BLEND)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)

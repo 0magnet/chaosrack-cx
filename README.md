@@ -9,11 +9,15 @@ Models of [chaosrack](https://github.com/0magnet/chaosrack) in
 - `flow` steps a flow by number with a classical Runge-Kutta step in f64, as
   chaosrack's `RK4` of `trajectory.go` steps its float32 classics, from the
   flow's initial condition and step size.
+- `henon` and `clifford` are chaosrack's Hénon and Clifford maps of the
+  plane in f64 with its parameters, and `planemap` iterates them by number
+  from chaosrack's seed, 200 iterates past the initial condition, starting
+  again where an orbit leaves the bounds.
 - `catalog` is what the model selector offers: each model's name and the
   parameters its knobs turn, with chaosrack's ranges.
-- `trail` keeps the newest 3000 points in a ring whose floats go to the GPU
-  as they are, drawn as two `LINE_STRIP`s whose shader works out each
-  point's age from its slot.
+- `trail` keeps the newest points in a ring whose floats go to the GPU as
+  they are, drawn as two `LINE_STRIP`s, or as `POINTS` for a map, whose
+  shader works out each point's age from its slot.
 - `segment` draws numbers in seven-segment digits and names in stroke
   letters, as GL lines.
 - `microphone` reads the microphone of the page through `sys/js`:
@@ -37,7 +41,10 @@ Open the [CX playground](https://skycoin.github.io/skycoin-cx-playground/),
 pick `chaosrack` from the Games group of the example list and press Run.
 
 - Click a button along the top to pick a model: Lorenz, Rössler, Thomas,
-  Aizawa, Takens or Polar. Keys 1 to 4 pick the flows.
+  Aizawa, Hénon, Clifford, Takens or Polar. Keys 1 to 6 pick the flows
+  and the maps. A map is drawn as the newest 12000 points of its orbit,
+  120 more a frame, face on, and a change of its parameters starts the
+  orbit again.
 - Drag a knob up or down to change its value. A flow's knobs are its step
   size and its parameters.
 - Drag the picture to turn it. F fits the camera to the trail again.
@@ -67,3 +74,11 @@ default parameters and step size in CX and in chaosrack's Go
 shortest round trip digits. All 60000 of each flow are the same. The test
 runs on the old loop, which the auto executor picks. `cx --executor vm`
 refuses it, since the vm has no `f32.sin` for Thomas.
+
+```
+tests/map-compare.sh path/to/cx
+```
+
+does the same for 20000 iterates of the Hénon and Clifford maps from
+chaosrack's seed, against `MapPoints` of `pkg/dynamics`. All 40000
+coordinates of each map are the same.
