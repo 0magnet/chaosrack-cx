@@ -58,3 +58,19 @@ func PointCount(samples []f32, delay i32) (count i32) {
 		count = 0
 	}
 }
+
+// MeanStep is the mean of the magnitudes of the steps from one sample to
+// the next.
+func MeanStep(samples []f32) (mean f32) {
+	if len(samples) < 2 {
+		return
+	}
+	for i := 1; i < len(samples); i++ {
+		var step f32 = samples[i] - samples[i-1]
+		if step < 0.0 {
+			step = 0.0 - step
+		}
+		mean = mean + step
+	}
+	mean = mean / i32.f32(len(samples)-1)
+}

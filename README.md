@@ -36,10 +36,11 @@ Models of [chaosrack](https://github.com/0magnet/chaosrack) in
   of 1 is GAIN world units, and the camera is fitted at chaosrack's GAIN of
   10, so GAIN past it magnifies the figure. chaosrack's Catmull-Rom
   smoothing between samples is not ported.
-- `main.cx` draws the model through a GLSL cosine colormap that fades with
-  age, turns it by dragging, fits the camera to the trail after a switch,
-  and draws the panel as GL quads and lines: a button for each model along
-  the top and a knob for each parameter of the model along the bottom.
+- `main.cx` draws the model through a GLSL cosine colormap read at the
+  age, a coordinate or the speed and faded with age, turns it by dragging,
+  fits the camera to the trail after a switch, and draws the panel as GL
+  quads and lines: a button for each model along the top and a knob for
+  each parameter of the model along the bottom.
 
 ## Play
 
@@ -61,6 +62,9 @@ pick `chaosrack` from the Games group of the example list and press Run.
   2 decibels, 3 the sphere), and DRIVE, how hard the length is pushed into
   the map. A microphone is one channel, so chaosrack's Stereo embedding is
   not here.
+- G turns the gradient the colors follow: the age, x, y or z across the
+  box the camera was fitted to, or the speed against twice its mean. The
+  age always fades the older points.
 - R clears the trail.
 - The model and the knobs are kept in the page's localStorage and set
   again on the next run.

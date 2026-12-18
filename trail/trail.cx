@@ -1,6 +1,6 @@
 // Package trail keeps the newest points of a path in a ring whose floats go
-// to the GPU as they are, x y z a point, drawn as one or two LINE_STRIPs or
-// as POINTS.
+// to the GPU as they are, x y z and a value w a point, drawn as one or two
+// LINE_STRIPs or as POINTS.
 package trail
 
 // Ring holds up to capacity points at slots 0 to capacity - 1, and a copy
@@ -16,22 +16,25 @@ type Ring struct {
 // RingMake returns an empty ring of capacity points.
 func RingMake(capacity i32) (ring Ring) {
 	var points []f32
-	for i := 0; i < (capacity+1)*3; i++ {
+	for i := 0; i < (capacity+1)*4; i++ {
 		points = append(points, 0.0)
 	}
 	ring = Ring{points: points, capacity: capacity, count: 0, head: 0}
 }
 
-// RingPush adds a point, dropping the oldest once the ring is full.
-func RingPush(ring Ring, x f32, y f32, z f32) (out Ring) {
+// RingPush adds the point x y z with its value w, dropping the oldest once
+// the ring is full.
+func RingPush(ring Ring, x f32, y f32, z f32, w f32) (out Ring) {
 	out = ring
-	out.points[out.head*3] = x
-	out.points[out.head*3+1] = y
-	out.points[out.head*3+2] = z
+	out.points[out.head*4] = x
+	out.points[out.head*4+1] = y
+	out.points[out.head*4+2] = z
+	out.points[out.head*4+3] = w
 	if out.head == 0 {
-		out.points[out.capacity*3] = x
-		out.points[out.capacity*3+1] = y
-		out.points[out.capacity*3+2] = z
+		out.points[out.capacity*4] = x
+		out.points[out.capacity*4+1] = y
+		out.points[out.capacity*4+2] = z
+		out.points[out.capacity*4+3] = w
 	}
 	out.head = (out.head + 1) % out.capacity
 	if out.count < out.capacity {
@@ -61,7 +64,7 @@ func RingOldest(ring Ring) (slot i32) {
 	slot = (ring.head - ring.count + ring.capacity) % ring.capacity
 }
 
-// RingPoints is the ring's floats, x y z for each of capacity + 1 slots.
+// RingPoints is the ring's floats, x y z w for each of capacity + 1 slots.
 func RingPoints(ring Ring) (points []f32) {
 	points = ring.points
 }
@@ -90,11 +93,22 @@ func RingBounds(ring Ring) (lowX f32, lowY f32, lowZ f32, highX f32, highY f32, 
 	highY = lowY
 	highZ = lowZ
 	for i := 1; i < ring.count; i++ {
-		lowX = f32.min(lowX, ring.points[i*3])
-		lowY = f32.min(lowY, ring.points[i*3+1])
-		lowZ = f32.min(lowZ, ring.points[i*3+2])
-		highX = f32.max(highX, ring.points[i*3])
-		highY = f32.max(highY, ring.points[i*3+1])
-		highZ = f32.max(highZ, ring.points[i*3+2])
+		lowX = f32.min(lowX, ring.points[i*4])
+		lowY = f32.min(lowY, ring.points[i*4+1])
+		lowZ = f32.min(lowZ, ring.points[i*4+2])
+		highX = f32.max(highX, ring.points[i*4])
+		highY = f32.max(highY, ring.points[i*4+1])
+		highZ = f32.max(highZ, ring.points[i*4+2])
 	}
+}
+
+// RingMeanW is the mean of the values w of the points.
+func RingMeanW(ring Ring) (mean f32) {
+	if ring.count == 0 {
+		return
+	}
+	for i := 0; i < ring.count; i++ {
+		mean = mean + ring.points[i*4+3]
+	}
+	mean = mean / i32.f32(ring.count)
 }
