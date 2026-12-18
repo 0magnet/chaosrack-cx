@@ -1,12 +1,14 @@
-// chaosrack-cx is the Lorenz model of chaosrack in CX: a ring trail of the
+// chaosrack-cx is the flows of chaosrack in CX: a ring trail of the
 // attractor drawn as a LINE_STRIP through a GLSL colormap, turned by
-// dragging, with knobs for sigma, rho, beta and the Takens delay. M swaps
+// dragging, with knobs for sigma, rho, beta and the Takens delay. Keys 1 to
+// 4 pick Lorenz, Rössler, Thomas or Aizawa. M swaps
 // to a Takens embedding of the live microphone, R clears the trail.
 package main
 
 import "sys/gl"
 import "sys/glfw"
 import "lorenz"
+import "flow"
 import "trail"
 import "segment"
 import "takens"
@@ -43,6 +45,17 @@ var knobDecimals []i32 = []i32{1, 1, 2, 0}
 var stateX f64
 var stateY f64
 var stateZ f64
+var model i32 = flow.Lorenz
+
+// The camera looks at center, scale the NDC a unit of the model spans. It is
+// fitted to the trail when the trail first holds fitFirst points and again
+// when it is full.
+var centerX f32
+var centerY f32
+var centerZ f32 = 25.0
+var viewScale f32 = 0.032
+var fitFirst i32 = 400
+var fitPending bool = true
 var ring trail.Ring
 var vertices []f32
 
@@ -194,6 +207,10 @@ func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global micMod
 	if action != glfw.Press {
 		return
 	}
+	if key >= 49 && key < 49+flow.Count {
+		modelSet(key - 49)
+		return
+	}
 	if key == 82 {
 		ring = trail.RingClear(ring)
 	}
@@ -223,13 +240,13 @@ func viewMatrix() (m []f32) { global yaw, pitch
 	m = []f32{cy, sp * sy, 0.0 - cp*sy, 0.0, 0.0, cp, sp, 0.0, sy, 0.0 - sp*cy, cp * cy, 0.0, 0.0, 0.0, 0.0, 1.0}
 }
 
-func trailDraw(count i32, centerZ f32, scale f32) { global trailProgram, trailBuffer, vertices, windowWidth, windowHeight
+func trailDraw(count i32, lookX f32, lookY f32, lookZ f32, scale f32) { global trailProgram, trailBuffer, vertices, windowWidth, windowHeight
 	if count < 2 {
 		return
 	}
 	gl.UseProgram(trailProgram)
 	gl.UniformMatrix4fv(gl.GetUniformLocation(trailProgram, "view"), 1, false, viewMatrix())
-	gl.Uniform3f(gl.GetUniformLocation(trailProgram, "center"), 0.0, 0.0, centerZ)
+	gl.Uniform3f(gl.GetUniformLocation(trailProgram, "center"), lookX, lookY, lookZ)
 	gl.Uniform1f(gl.GetUniformLocation(trailProgram, "scale"), scale)
 	gl.Uniform1f(gl.GetUniformLocation(trailProgram, "aspect"), windowWidth/windowHeight)
 	gl.BindBuffer(gl.ARRAY_BUFFER, trailBuffer)
@@ -303,24 +320,61 @@ func knobsDraw() { global windowWidth, windowHeight, knobLows, knobHighs, knobDe
 	overlayDraw(active, gl.LINES, 1.0, 0.6, 0.2)
 }
 
-func frame() { global stateX, stateY, stateZ, ring, vertices, micMode, delaySamples, stepsPerFrame
+// viewFit centers the camera on the trail's box and scales its longest
+// side to 1.7 of the NDC, which leaves room for turning it.
+func viewFit() { global ring, centerX, centerY, centerZ, viewScale
+	var lowX f32
+	var lowY f32
+	var lowZ f32
+	var highX f32
+	var highY f32
+	var highZ f32
+	lowX, lowY, lowZ, highX, highY, highZ = trail.RingBounds(ring)
+	centerX = (lowX + highX) / 2.0
+	centerY = (lowY + highY) / 2.0
+	centerZ = (lowZ + highZ) / 2.0
+	var side f32 = f32.max(highX-lowX, f32.max(highY-lowY, highZ-lowZ))
+	if side > 0.000001 {
+		viewScale = 1.7 / side
+	}
+}
+
+// modelSet switches to the flow model from its initial condition, with an
+// empty trail and the camera fitted again once the trail has grown.
+func modelSet(next i32) { global model, stateX, stateY, stateZ, ring, fitPending
+	model = next
+	stateX, stateY, stateZ = flow.Start(model)
+	ring = trail.RingClear(ring)
+	fitPending = true
+}
+
+func frame() { global stateX, stateY, stateZ, ring, vertices, micMode, delaySamples, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitFirst, fitPending, trailCapacity
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	if micMode {
 		var samples []f32 = microphone.Samples()
 		var count i32 = takens.Embed(samples, f32.i32(delaySamples), 0.7, vertices)
-		trailDraw(count, 0.0, 1.0)
+		trailDraw(count, 0.0, 0.0, 0.0, 1.0)
 	} else {
+		var before i32 = trail.RingCount(ring)
 		for i := 0; i < stepsPerFrame; i++ {
-			stateX, stateY, stateZ = lorenz.Step(stateX, stateY, stateZ)
+			stateX, stateY, stateZ = flow.Step(model, stateX, stateY, stateZ)
 			ring = trail.RingPush(ring, f64.f32(stateX), f64.f32(stateY), f64.f32(stateZ))
 		}
+		var after i32 = trail.RingCount(ring)
+		if fitPending && before < fitFirst && after >= fitFirst {
+			viewFit()
+		}
+		if fitPending && after == trailCapacity {
+			viewFit()
+			fitPending = false
+		}
 		vertices = trail.RingVertices(ring, vertices)
-		trailDraw(trail.RingCount(ring), 25.0, 0.032)
+		trailDraw(after, centerX, centerY, centerZ, viewScale)
 	}
 	knobsDraw()
 }
 
-func main() { global window, windowWidth, windowHeight, trailProgram, overlayProgram, trailBuffer, overlayBuffer, stateX, stateY, stateZ, ring, vertices, trailCapacity, micSampleCount
+func main() { global window, windowWidth, windowHeight, trailProgram, overlayProgram, trailBuffer, overlayBuffer, stateX, stateY, stateZ, ring, vertices, trailCapacity, micSampleCount, model
 	glfw.Init()
 	window = glfw.CreateWindow(f32.i32(windowWidth), f32.i32(windowHeight), "chaosrack-cx")
 	glfw.MakeContextCurrent(window)
@@ -334,9 +388,7 @@ func main() { global window, windowWidth, windowHeight, trailProgram, overlayPro
 	trailBuffer = gl.GenBuffers(1, trailBuffer)
 	overlayBuffer = gl.GenBuffers(1, overlayBuffer)
 
-	stateX = f32.f64(0.1)
-	stateY = f32.f64(0.5)
-	stateZ = f32.f64(-0.6)
+	stateX, stateY, stateZ = flow.Start(model)
 	ring = trail.RingMake(trailCapacity)
 	var size i32 = trailCapacity * 4
 	if micSampleCount > trailCapacity {

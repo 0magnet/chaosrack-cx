@@ -61,3 +61,24 @@ func RingVertices(ring Ring, vertices []f32) (out []f32) {
 		out[i*4+3] = i32.f32(i) / last
 	}
 }
+
+// RingBounds is the box the points lie in, its least and greatest x y z.
+func RingBounds(ring Ring) (lowX f32, lowY f32, lowZ f32, highX f32, highY f32, highZ f32) {
+	if ring.count == 0 {
+		return
+	}
+	lowX = ring.points[0]
+	lowY = ring.points[1]
+	lowZ = ring.points[2]
+	highX = lowX
+	highY = lowY
+	highZ = lowZ
+	for i := 1; i < ring.count; i++ {
+		lowX = f32.min(lowX, ring.points[i*3])
+		lowY = f32.min(lowY, ring.points[i*3+1])
+		lowZ = f32.min(lowZ, ring.points[i*3+2])
+		highX = f32.max(highX, ring.points[i*3])
+		highY = f32.max(highY, ring.points[i*3+1])
+		highZ = f32.max(highZ, ring.points[i*3+2])
+	}
+}

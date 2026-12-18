@@ -1,4 +1,4 @@
-module github.com/0magnet/chaosrack-cx/tests/lorenzreference
+module github.com/0magnet/chaosrack-cx/tests/flowreference
 
 go 1.27.1
 
