@@ -59,7 +59,9 @@ pick `chaosrack` from the Games group of the example list and press Run.
 
 - Click a button along the top to pick a model: Lorenz, Rössler, Thomas,
   Aizawa, Hénon, Clifford, Takens or Polar. Keys 1 to 6 pick the flows
-  and the maps. A map is drawn as the newest 12000 points of its orbit,
+  and the maps. A flow is drawn as the newest 20000 points of its trail,
+  chaosrack's default Trail, which fill in the first seconds after a
+  switch. A map is drawn as the newest 12000 points of its orbit,
   120 more a frame, face on, and a change of its parameters starts the
   orbit again.
 - Drag a knob up or right to raise its value and down or left to lower it,
