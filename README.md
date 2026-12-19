@@ -64,7 +64,9 @@ pick `chaosrack` from the Games group of the example list and press Run.
   orbit again.
 - Drag a knob up or down to change its value. A flow's knobs are its step
   size and its parameters.
-- Drag the picture to turn it. F fits the camera to the trail again.
+- The picture turns about y at 0.3 radians a second, as chaosrack's
+  auto-rotate does, except a map, which stays face on. Drag it to turn it
+  by hand. F fits the camera to the trail again.
 - M picks the Takens embedding of the microphone and P its polar
   embedding, which ask the browser for the microphone, and the same key
   again goes back to the model before. Takens has knobs for the delay in

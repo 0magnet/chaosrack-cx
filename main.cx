@@ -39,6 +39,13 @@ var overlayBuffer i32
 
 var yaw f32 = 0.6
 var pitch f32 = -0.35
+
+// The model turns about y at spinRate radians a second when it is not a
+// map or being dragged, as chaosrack's auto-rotate does (pkg/attractor
+// AutoRotY times SpinPerUnit). frameTime is the time of the last frame.
+const spinRate f32 = 0.3
+var frameTime f64
+
 var dragging bool
 var dragKnob i32 = -1
 
@@ -789,8 +796,16 @@ func viewFit(points trail.Ring) { global centerX, centerY, centerZ, viewScale, f
 	}
 }
 
-func frame() { global audioStepMean, stateX, stateY, stateZ, ring, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitNext, mapX, mapY, mapRing, mapStepsPerFrame, catalog.Delay, catalog.TakensGain, catalog.PolarGain, catalog.PolarMap, catalog.PolarDrive, audioScale, audioFitPending
+func frame() { global audioStepMean, stateX, stateY, stateZ, ring, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitNext, mapX, mapY, mapRing, mapStepsPerFrame, catalog.Delay, catalog.TakensGain, catalog.PolarGain, catalog.PolarMap, catalog.PolarDrive, audioScale, audioFitPending, yaw, frameTime, dragging, dragKnob
 	gl.Clear(gl.COLOR_BUFFER_BIT)
+	var now f64 = glfw.GetTime()
+	if frameTime > 0.0D && !catalog.Map(model) && !(dragging && dragKnob < 0) {
+		yaw = yaw + spinRate*f64.f32(f64.min(now-frameTime, 0.1D))
+		if yaw > 6.2831853 {
+			yaw = yaw - 6.2831853
+		}
+	}
+	frameTime = now
 	if catalog.Audio(model) {
 		var samples []f32 = microphone.Samples()
 		var polar bool = model == catalog.Polar
