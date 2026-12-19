@@ -17,7 +17,21 @@ commits and the cx.wasm's sha256.
   (`pkg/dynamics`).
 - `flow` steps a flow by number with a classical Runge-Kutta step in f64, as
   chaosrack's `RK4` of `trajectory.go` steps its float32 classics, from the
-  flow's initial condition and step size.
+  flow's initial condition and step size. The tests compare it with
+  chaosrack, and the program steps a flow with it where the page cannot
+  integrate on the GPU.
+- `gpuflow` integrates the four flows on the GPU in f32, with the same
+  fields, parameters, step sizes, initial conditions and Runge-Kutta step.
+  Each frame is a fresh run of TRAIL points continuing from the last run,
+  as chaosrack's page draws a flow. The run is cut into blocks of about
+  the square root of its length. A fragment pass writes the state at the
+  start of each block to a float texture, a second writes every point of
+  the run from its block's start to another, and the vertex shader of the
+  draw reads them with `texelFetch`. The state the next run starts from
+  stays on the GPU. A third pass writes the box and the mean step length
+  of the run that the camera is fitted to. It needs WebGL2 with
+  EXT_color_buffer_float, which it asks for through `sys/js` since `sys/gl`
+  has no `gl.GetExtension`.
 - `henon` and `clifford` are chaosrack's Hénon and Clifford maps of the
   plane in f64 with its parameters, and `planemap` iterates them by number
   from chaosrack's seed, 200 iterates past the initial condition, starting
@@ -25,8 +39,9 @@ commits and the cx.wasm's sha256.
 - `catalog` is what the model selector offers: each model's name and the
   parameters its knobs turn, with chaosrack's ranges.
 - `trail` keeps the newest points in a ring whose floats go to the GPU as
-  they are, drawn as two `LINE_STRIP`s, or as `POINTS` for a map, whose
-  shader works out each point's age from its slot.
+  they are, drawn as `POINTS` for a map, or as two `LINE_STRIP`s for a
+  flow stepped on the CPU, whose shader works out each point's age from
+  its slot.
 - `segment` draws numbers in seven-segment digits and names in stroke
   letters, as GL lines.
 - `microphone` reads the microphone of the page through `sys/js`:
@@ -51,7 +66,11 @@ commits and the cx.wasm's sha256.
   model on its own and by dragging, zooms it, fits the camera to the trail
   after a switch, and draws the panel as GL quads and lines: a button for
   each model along the top and a knob for each parameter of the model
-  along the bottom.
+  along the bottom. A flow's run and a map's orbit advance by their steps
+  a frame times the frame's length over a 60 Hz frame, at most 6 after a
+  pause, as chaosrack's frameScale turns the model. A flow's run on the GPU
+  advances at most a run a frame, since it starts from a point of the last
+  run, so a slow frame loses ground rather than take longer.
 
 ## Play
 
@@ -60,15 +79,18 @@ pick `chaosrack` from the Games group of the example list and press Run.
 
 - Click a button along the top to pick a model: Lorenz, Rössler, Thomas,
   Aizawa, Hénon, Clifford, Takens or Polar. Keys 1 to 6 pick the flows
-  and the maps. A flow is drawn as the newest 20000 points of its trail,
-  chaosrack's default Trail, which fill in the first seconds after a
-  switch. A map is drawn as the newest 12000 points of its orbit,
-  120 more a frame, face on, and a change of its parameters starts the
-  orbit again.
+  and the maps. A flow is drawn as a fresh run of TRAIL points each
+  frame, 20000 by default as chaosrack's Trail, continuing from where the
+  last run started by a run's length a 60 Hz frame, so the figure is
+  redrawn by the motion along it. TRAIL is the last knob of each flow,
+  from 1000 to 500000 in steps of 1000. A map is drawn as the newest 12000
+  points of its orbit, 120 more a 60 Hz frame, face on, and a change of
+  its parameters starts the orbit again.
 - Drag a knob up or right to raise its value and down or left to lower it,
   a tenth as fast with Shift held, as in chaosrack. The wheel over a knob
-  steps its last digit, and Ctrl and a click set it back to its default. A
-  flow's knobs are its step size and its parameters.
+  steps its last digit, or 1000 for TRAIL, and Ctrl and a click set it back
+  to its default. A flow's knobs are its step size, its parameters and
+  TRAIL.
 - The picture turns about y at 0.3 radians a second, as chaosrack's
   auto-rotate does, except a map, which stays face on. Drag it to turn it
   by hand. F fits the camera to the trail again. The wheel and + and -
@@ -83,7 +105,8 @@ pick `chaosrack` from the Games group of the example list and press Run.
 - G turns the gradient the colors follow: x, y or z across the box the
   camera was fitted to, red to blue, or the age or the speed against twice
   its mean, which fade the older points. It starts at z.
-- R clears the trail.
+- R clears the trail, and starts a flow on the GPU again from its initial
+  condition.
 - The model and the knobs are kept in the page's localStorage and set
   again on the next run.
 
@@ -111,6 +134,21 @@ tests/map-compare.sh path/to/cx
 does the same for 20000 iterates of the Hénon and Clifford maps from
 chaosrack's seed, against `MapPoints` of `pkg/dynamics`. All 40000
 coordinates of each map are the same, on each executor too.
+
+```
+tests/gpu-compare.sh output.txt
+```
+
+compares what `tests/gpu-compare.cx` prints, run in the browser as the demo
+runs main.cx with `gpuflow` and the flow packages, with chaosrack's Go. The
+GPU steps in f32 and chaosrack in f64, so the two part in time on a chaotic
+flow. The first 100 steps, two runs of 50, must stay within 1e-4 of the
+reference, relative where a coordinate is over 1, and the box of 180000
+steps after the first 20000 must lie within 3% of the reference's extent of
+the same steps. On an Intel HD 4000 the steps stay within 2.8e-7 for
+Lorenz, 1.7e-7 for Rössler, 3.6e-5 for Thomas, whose GLSL sin is not
+correctly rounded, and 3.1e-7 for Aizawa. The boxes are within 1.2%, 0.14%,
+0.01% and 0.06%.
 
 ## Compared with chaosrack
 
