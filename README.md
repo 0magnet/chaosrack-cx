@@ -45,12 +45,13 @@ commits and the cx.wasm's sha256.
   of 1 is GAIN world units, and the camera is fitted at chaosrack's GAIN of
   10, so GAIN past it magnifies the figure. chaosrack's Catmull-Rom
   smoothing between samples is not ported.
-- `main.cx` colors the model red to blue along a coordinate, z by default as
-  in chaosrack, or by a GLSL cosine colormap read at the age or the speed
-  and faded with age, turns it by dragging,
-  fits the camera to the trail after a switch, and draws the panel as GL
-  quads and lines: a button for each model along the top and a knob for
-  each parameter of the model along the bottom.
+- `main.cx` draws the model in a pane of its own, red to blue along a
+  coordinate, z by default as in chaosrack, or through a GLSL cosine
+  colormap read at the age or the speed and faded with age. It turns the
+  model on its own and by dragging, zooms it, fits the camera to the trail
+  after a switch, and draws the panel as GL quads and lines: a button for
+  each model along the top and a knob for each parameter of the model
+  along the bottom.
 
 ## Play
 
