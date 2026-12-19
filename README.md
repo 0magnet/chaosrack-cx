@@ -92,9 +92,8 @@ tests/flow-compare.sh path/to/cx
 runs 20000 steps of each flow from chaosrack's initial condition with its
 default parameters and step size in CX and in chaosrack's Go
 (`tests/flowreference`), and compares every coordinate as printed with the
-shortest round trip digits. All 60000 of each flow are the same. The test
-runs on the old loop, which the auto executor picks. `cx --executor vm`
-refuses it, since the vm has no `f32.sin` for Thomas.
+shortest round trip digits. All 60000 of each flow are the same, on each
+of the auto, old and vm executors (`cx --executor`).
 
 ```
 tests/map-compare.sh path/to/cx
@@ -102,7 +101,7 @@ tests/map-compare.sh path/to/cx
 
 does the same for 20000 iterates of the Hénon and Clifford maps from
 chaosrack's seed, against `MapPoints` of `pkg/dynamics`. All 40000
-coordinates of each map are the same.
+coordinates of each map are the same, on each executor too.
 
 ## Compared with chaosrack
 
