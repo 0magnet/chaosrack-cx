@@ -66,7 +66,8 @@ pick `chaosrack` from the Games group of the example list and press Run.
   size and its parameters.
 - The picture turns about y at 0.3 radians a second, as chaosrack's
   auto-rotate does, except a map, which stays face on. Drag it to turn it
-  by hand. F fits the camera to the trail again.
+  by hand. F fits the camera to the trail again. The wheel and + and -
+  zoom in and out by a tenth a step, and 0 sets the zoom back.
 - M picks the Takens embedding of the microphone and P its polar
   embedding, which ask the browser for the microphone, and the same key
   again goes back to the model before. Takens has knobs for the delay in

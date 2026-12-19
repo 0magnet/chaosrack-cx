@@ -75,6 +75,12 @@ var viewScale f32 = 0.032
 var fitNext i32 = 300
 var ring trail.Ring
 
+// zoom magnifies the fitted camera. A notch of the wheel or a key + or -
+// turns it by zoomStep, the step of chaosrack's wheel zoom (pkg/rackcanvas
+// wheel), and 0 sets it back to 1.
+var zoom f32 = 1.0
+const zoomStep f32 = 1.1
+
 // A map of the plane is drawn as the points of its orbit, the newest
 // mapCapacity of them, from mapX, mapY.
 var mapRing trail.Ring
@@ -498,7 +504,8 @@ func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ,
 
 // Keys: 1 to 6 pick a flow or a map, M the Takens embedding and P the polar
 // one, and the same key again goes back to the model before. G turns the
-// gradient source, R clears the trail and F fits the camera again.
+// gradient source, R clears the trail and F fits the camera again. + and -
+// zoom in and out, and 0 sets the zoom back.
 func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global model, pictureModel, ring, audioFitPending, mapRing, fitNext, toneSource, panelChanged
 	if action != glfw.Press {
 		return
@@ -528,6 +535,31 @@ func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global model,
 		} else {
 			fitNext = 1
 		}
+	} else if key == 61 || key == 334 {
+		zoomBy(zoomStep)
+	} else if key == 45 || key == 333 {
+		zoomBy(1.0 / zoomStep)
+	} else if key == 48 || key == 320 {
+		zoomBy(0.0)
+	}
+}
+
+// zoomBy multiplies the zoom by factor, from a tenth to 20, or sets it back
+// to 1 when factor is 0.
+func zoomBy(factor f32) { global zoom
+	if factor == 0.0 {
+		zoom = 1.0
+		return
+	}
+	zoom = f32.max(0.1, f32.min(20.0, zoom*factor))
+}
+
+// onScroll zooms by a step a notch, in when the wheel turns away.
+func onScroll(win i32, xOffset f64, yOffset f64) {
+	if yOffset > 0.0D {
+		zoomBy(zoomStep)
+	} else if yOffset < 0.0D {
+		zoomBy(1.0 / zoomStep)
 	}
 }
 
@@ -796,7 +828,7 @@ func viewFit(points trail.Ring) { global centerX, centerY, centerZ, viewScale, f
 	}
 }
 
-func frame() { global audioStepMean, stateX, stateY, stateZ, ring, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitNext, mapX, mapY, mapRing, mapStepsPerFrame, catalog.Delay, catalog.TakensGain, catalog.PolarGain, catalog.PolarMap, catalog.PolarDrive, audioScale, audioFitPending, yaw, frameTime, dragging, dragKnob
+func frame() { global audioStepMean, stateX, stateY, stateZ, ring, stepsPerFrame, model, centerX, centerY, centerZ, viewScale, fitNext, mapX, mapY, mapRing, mapStepsPerFrame, catalog.Delay, catalog.TakensGain, catalog.PolarGain, catalog.PolarMap, catalog.PolarDrive, audioScale, audioFitPending, yaw, frameTime, dragging, dragKnob, zoom
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	var now f64 = glfw.GetTime()
 	if frameTime > 0.0D && !catalog.Map(model) && !(dragging && dragKnob < 0) {
@@ -818,9 +850,9 @@ func frame() { global audioStepMean, stateX, stateY, stateZ, ring, stepsPerFrame
 			}
 		}
 		if polar {
-			embedDraw(samples, f32.i32(catalog.Delay), catalog.PolarGain, audioScale, catalog.PolarMap, catalog.PolarDrive)
+			embedDraw(samples, f32.i32(catalog.Delay), catalog.PolarGain, audioScale*zoom, catalog.PolarMap, catalog.PolarDrive)
 		} else {
-			embedDraw(samples, f32.i32(catalog.Delay), catalog.TakensGain, audioScale, -1.0, 0.0)
+			embedDraw(samples, f32.i32(catalog.Delay), catalog.TakensGain, audioScale*zoom, -1.0, 0.0)
 		}
 	} else {
 		var points trail.Ring = ring
@@ -855,7 +887,7 @@ func frame() { global audioStepMean, stateX, stateY, stateZ, ring, stepsPerFrame
 				fitNext = capacity
 			}
 		}
-		ringDraw(points, mode, centerX, centerY, centerZ, viewScale)
+		ringDraw(points, mode, centerX, centerY, centerZ, viewScale*zoom)
 	}
 	panelDraw()
 }
@@ -868,6 +900,7 @@ func main() { global window, windowWidth, windowHeight, ringProgram, embedProgra
 	glfw.SetMouseCallback(window, onMouse)
 	glfw.SetCursorPosCallback(window, onCursor)
 	glfw.SetKeyCallback(window, onKey)
+	glfw.SetScrollCallback(window, onScroll)
 
 	ringProgram = programLink(ringVertexShader, trailFragmentShader, []str{"position", "speed", "slot"})
 	embedProgram = programLink(embedVertexShader, trailFragmentShader, []str{"s0", "s1", "s2", "index", "n0", "n1", "n2"})
