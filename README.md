@@ -3,6 +3,15 @@
 Models of [chaosrack](https://github.com/0magnet/chaosrack) in
 [CX](https://github.com/skycoin/skycoin-cx), for the browser.
 
+Demo: <https://0magnet.github.io/chaosrack-cx/> runs main as soon as the page
+loads. `.github/workflows/pages.yml` builds it from the
+[playground's](https://github.com/skycoin/skycoin-cx-playground) cx host
+`web/cmd/cx` with `-tags cxfx`, pinned at playground commit `f6783ac38bca`,
+and serves it with its loader (`jsfs.js`, `fsbridge.js`, `proc.js`,
+`wasm_exec.js`), `web/index.html` and the program's sources. cx runs with
+`--enable=file,clock,random,js,graphics`. The deployed `build.txt` names the
+commits and the cx.wasm's sha256.
+
 - `lorenz`, `rossler`, `thomas` and `aizawa` are the fields of chaosrack's
   Lorenz, Rössler, Thomas and Aizawa flows in f32, with its parameters
   (`pkg/dynamics`).
@@ -94,3 +103,81 @@ tests/map-compare.sh path/to/cx
 does the same for 20000 iterates of the Hénon and Clifford maps from
 chaosrack's seed, against `MapPoints` of `pkg/dynamics`. All 40000
 coordinates of each map are the same.
+
+## Compared with chaosrack
+
+Measured on 2026-12-18. The two sides are chaosrack-cx `dcd2422` (Lorenz
+and Takens only, before the model selector) and chaosrack's canvas-only
+build at `c862b2e` (`make canvas-wasm`, `cmd/chaosrack-canvas`). Both ran
+in headless Brave on the GPU (Intel HD 4000 through ANGLE, `gl-egl`), with
+a 900x700 canvas at one device pixel a CSS pixel. The pages came from a
+local server. Each figure is the median of 3 runs, each started with the
+load average under 4. A run measures 30 s, starting 10 s after the first
+frame.
+
+A frame is an animation frame in which the page made a WebGL draw call.
+CPU is the main thread's task time per frame, from the DevTools
+performance metrics (`TaskDuration` in thread ticks). Both sides use RK4
+with sigma 10, rho 28, beta 2.7 and dt 0.005. For the matched Lorenz row,
+chaosrack has Trail 3000 and Speed 0, so it integrates a new run of 3000
+points each scene. The CX copy changes only `stepsPerFrame` from 6 to
+3000, so its ring of 3000 is refilled each frame too.
+
+| Run | Side | fps (range) | Frame median | Frame p95 | CPU per frame |
+|---|---|---|---|---|---|
+| Lorenz, matched | chaosrack | 48.0 (47.7 to 49.3) | 17.8 ms | 33.7 ms | 11.7 ms |
+| Lorenz, matched | CX | 1.0 (0.8 to 1.0) | 971 ms | 1158 ms | 962 ms |
+| Lorenz, CX as shipped (6 steps a frame) | CX | 8.4 (8.1 to 8.4) | 121 ms | 154 ms | 119 ms |
+| Takens, 220 Hz sine | chaosrack | 27.9 (27.3 to 28.3) | 30.8 ms | 120 ms | 35.5 ms |
+| Takens, 220 Hz sine | CX | 8.5 (8.4 to 8.7) | 116 ms | 132 ms | 117 ms |
+
+| | chaosrack | CX |
+|---|---|---|
+| wasm | 57,440,821 bytes, 14.7 MB gzipped | cx.wasm 32,096,790 bytes, 7.6 MB gzipped, and the sources |
+| First frame after navigation, median | 9.3 s | 1.0 s (2.5 s with 3000 steps in the first frame) |
+
+The CX tone is a 220 Hz OscillatorNode in place of getUserMedia, as in the
+playground's browser test. chaosrack takes no microphone, so its page
+pushes a 220 Hz sine into `chaosrackAudioIn` every 20 ms with Takens tau at
+12. chaosrack draws more frames than its scenes, at most 30 a second,
+since a change of the panel also draws.
+
+CX is slow here because a program that calls sys/gl runs on the old loop.
+`--executor=vm` refuses it, with `opcode outside subset gl.CreateShader`.
+Three short runs before the measured ones gave 14 to 16 fps for CX as
+shipped over 5 s windows, under more load. That was not looked into.
+
+![Lorenz, CX left and chaosrack right, 10 s after the first frame](docs/compare/lorenz.png)
+
+![Takens of a 220 Hz sine, CX left and chaosrack right](docs/compare/takens.png)
+
+What differed at those commits:
+
+- Layout. chaosrack draws its whole rack panel on the canvas, with the model
+  in a 900x245 pane at the top. CX gives the model the whole canvas and has
+  four knobs.
+- Colours. chaosrack's default is a red to blue gradient along model z with
+  full opacity on black. CX used a cosine palette along the age, faded with
+  age, on a blue black.
+- Trail. chaosrack draws a new run of Trail points each scene (20000 by
+  default). CX kept a ring of 3000 that grew by 6 steps a frame, so for the
+  first seconds only the newest stretch shows.
+- Rotation. chaosrack opens at a random pose and turns about y on its own at
+  0.3 rad/s (AutoRotY times SpinPerUnit), and a drag turns it as a ball. CX
+  opens at a fixed pose, does not turn on its own, and a drag sets yaw and
+  pitch.
+- Zoom. chaosrack fits the camera to the model and has +, - and 0 and the
+  wheel. CX has a fixed scale about z = 25 and no zoom.
+- Knobs. chaosrack has Shift for fine steps, the wheel and Ctrl+click to
+  reset, with values in red LED digits. CX has a drag only, where up and
+  right both raise the value.
+- Takens. chaosrack fits the gain to the first window of audio and the
+  camera to the figure, smooths between samples, uses the turbo map and
+  turns. CX scaled to each frame's peak, and its figure ran past the canvas
+  and through the knobs. chaosrack's tau counts samples at 48 kHz and CX's
+  at the AudioContext's rate.
+- Start. chaosrack takes about 9 s to its first frame and CX about 1 s.
+
+No fixes were made for this comparison. Later commits changed some of the
+CX side (the ring drawn from its own floats, colour by position or speed,
+the camera fitted after a switch), and these numbers do not cover them.
