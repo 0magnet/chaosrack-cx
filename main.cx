@@ -149,6 +149,7 @@ var panelDigits []f32
 // slot's distance from the oldest point. The tone the colormap is read at
 // follows the gradient source: the age, x, y or z across the box the camera
 // was fitted to, or the speed, the w of each point, against twice its mean.
+// A coordinate the box has no extent in, the z of a map, gives the age.
 const ringVertexShader str = `
 #version 120
 attribute vec3 position;
@@ -173,9 +174,11 @@ void main() {
 	vAge = mod(slot - oldest + capacity, capacity) / max(count - 1.0, 1.0);
 	vTone = vAge;
 	vByPosition = 0.0;
-	if (source > 0.5 && source < 3.5) {
+	vec3 extent = high - low;
+	float span = source < 1.5 ? extent.x : (source < 2.5 ? extent.y : extent.z);
+	if (source > 0.5 && source < 3.5 && span > 0.000001) {
 		vByPosition = 1.0;
-		vec3 u = clamp((position - low) / max(high - low, vec3(0.000001)), 0.0, 1.0);
+		vec3 u = clamp((position - low) / max(extent, vec3(0.000001)), 0.0, 1.0);
 		vTone = source < 1.5 ? u.x : (source < 2.5 ? u.y : u.z);
 	} else if (source > 3.5) {
 		vTone = clamp(speed / (2.0 * max(speedMean, 0.000001)), 0.0, 1.0);
