@@ -55,6 +55,15 @@ var dragValue f32
 var lastX f32
 var lastY f32
 
+// pointerX and pointerY are where the pointer is, for the wheel, and
+// shiftHeld whether Shift is down, for fine turns of a knob.
+var pointerX f64
+var pointerY f64
+var shiftHeld bool
+
+// settingsDefaults is the settings at the start, the knobs' defaults.
+var settingsDefaults []f32
+
 // model is the catalog's model drawn, and pictureModel the last model that
 // is not drawn from the microphone, which M goes back to.
 var model i32 = catalog.Lorenz
@@ -119,6 +128,7 @@ var panelQuads []f32
 var panelLit []f32
 var panelLines []f32
 var panelActive []f32
+var panelDigits []f32
 
 // The ring's points are drawn as the ring holds them. slot is a static
 // attribute, the slot number of each point, from which the age is the
@@ -350,7 +360,7 @@ func pointerToNdc(px f64, py f64) (x f32, y f32) { global windowWidth, windowHei
 	y = 1.0 - f64.f32(py)/windowHeight*2.0
 }
 
-func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, panelChanged, dragValue, model
+func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, panelChanged, dragValue, model, shiftHeld
 	if action == glfw.Press {
 		var x f32
 		var y f32
@@ -360,8 +370,15 @@ func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f6
 			modelSelect(pressed)
 			return
 		}
+		shiftHeld = mods&1 != 0
+		var knob i32 = knobAt(x, y)
+		if knob >= 0 && mods&2 != 0 {
+			knobSet(knob, knobDefault(knob))
+			settingsSave()
+			return
+		}
 		dragging = true
-		dragKnob = knobAt(x, y)
+		dragKnob = knob
 		if dragKnob >= 0 {
 			dragValue = catalog.ParamValue(model, dragKnob)
 		}
@@ -378,7 +395,12 @@ func onMouse(win i32, button i32, touch i64, action i32, mods i32, px f64, py f6
 	}
 }
 
-func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, yaw, pitch, model, panelChanged, dragValue
+// onCursor turns the knob dragged, up or right raising its value as in
+// chaosrack and a tenth as far with Shift held (pkg/controlhand FineRatio),
+// or else turns the picture.
+func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY, yaw, pitch, model, dragValue, pointerX, pointerY, shiftHeld
+	pointerX = px
+	pointerY = py
 	if !dragging {
 		return
 	}
@@ -390,16 +412,47 @@ func onCursor(win i32, px f64, py f64) { global dragging, dragKnob, lastX, lastY
 		var low f32
 		var high f32
 		low, high = catalog.ParamRange(model, dragKnob)
-		dragValue = f32.max(low, f32.min(high, dragValue-(dy-dx)*(high-low)/300.0))
-		catalog.ParamSet(model, dragKnob, dragValue)
-		if catalog.Map(model) {
-			mapRestart()
+		var fine f32 = 1.0
+		if shiftHeld {
+			fine = 0.1
 		}
-		panelChanged = true
+		dragValue = f32.max(low, f32.min(high, dragValue-(dy-dx)*fine*(high-low)/300.0))
+		knobSet(dragKnob, dragValue)
 		return
 	}
 	yaw = yaw + dx*0.01
 	pitch = f32.max(-1.5, f32.min(1.5, pitch+dy*0.01))
+}
+
+// knobSet sets the parameter of the model's knob at index to value within
+// its range, and starts a map's orbit again.
+func knobSet(index i32, value f32) { global model, panelChanged
+	var low f32
+	var high f32
+	low, high = catalog.ParamRange(model, index)
+	catalog.ParamSet(model, index, f32.max(low, f32.min(high, value)))
+	if catalog.Map(model) {
+		mapRestart()
+	}
+	panelChanged = true
+}
+
+// knobDefault is the value the model's knob at index had at the start,
+// which Ctrl and a click set it back to.
+func knobDefault(index i32) (value f32) { global model, settingsDefaults
+	var at i32 = 4 + index
+	for m := 0; m < model; m++ {
+		at = at + catalog.ParamCount(m)
+	}
+	value = settingsDefaults[at]
+}
+
+// knobStep turns the model's knob at index by notches of its last digit
+// shown, a step a notch of the wheel as in chaosrack.
+func knobStep(index i32, notches f32) { global model
+	var step f32 = f32.pow(10.0, 0.0-i32.f32(catalog.ParamDecimals(model, index)))
+	knobSet(index, catalog.ParamValue(model, index)+notches*step)
+	settingsSave()
 }
 
 // settingsKey is the key of localStorage the settings are kept under.
@@ -506,7 +559,11 @@ func modelSelect(next i32) { global model, pictureModel, stateX, stateY, stateZ,
 // one, and the same key again goes back to the model before. G turns the
 // gradient source, R clears the trail and F fits the camera again. + and -
 // zoom in and out, and 0 sets the zoom back.
-func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global model, pictureModel, ring, audioFitPending, mapRing, fitNext, toneSource, panelChanged
+func onKey(win i32, key i32, scancode i32, action i32, mods i32) { global model, pictureModel, ring, audioFitPending, mapRing, fitNext, toneSource, panelChanged, shiftHeld
+	if key == 340 || key == 344 {
+		shiftHeld = action != glfw.Release
+		return
+	}
 	if action != glfw.Press {
 		return
 	}
@@ -554,11 +611,24 @@ func zoomBy(factor f32) { global zoom
 	zoom = f32.max(0.1, f32.min(20.0, zoom*factor))
 }
 
-// onScroll zooms by a step a notch, in when the wheel turns away.
-func onScroll(win i32, xOffset f64, yOffset f64) {
+// onScroll turns the knob under the pointer a step a notch, or else zooms
+// by a step a notch, in when the wheel turns away.
+func onScroll(win i32, xOffset f64, yOffset f64) { global pointerX, pointerY
+	var x f32
+	var y f32
+	x, y = pointerToNdc(pointerX, pointerY)
+	var knob i32 = knobAt(x, y)
+	var notches f32 = 0.0
 	if yOffset > 0.0D {
-		zoomBy(zoomStep)
+		notches = 1.0
 	} else if yOffset < 0.0D {
+		notches = -1.0
+	}
+	if knob >= 0 {
+		knobStep(knob, notches)
+	} else if notches > 0.0 {
+		zoomBy(zoomStep)
+	} else if notches < 0.0 {
 		zoomBy(1.0 / zoomStep)
 	}
 }
@@ -729,13 +799,15 @@ func toneName() (name str) { global toneSource
 // panelBuild lays out the buttons of the models along the top, the chosen
 // one lit, and the knobs of the model along the bottom: each a quad with
 // its name, a ring with a pointer at its value, and the value in
-// seven-segment digits. The panel is laid out again only when panelChanged.
-func panelBuild() { global windowWidth, windowHeight, dragKnob, model, buttonHalfHeight, letterHeight, panelQuads, panelLit, panelLines, panelActive, letterWidth, buttonsY
+// red seven-segment digits, as chaosrack's LED digits. The panel is laid
+// out again only when panelChanged.
+func panelBuild() { global windowWidth, windowHeight, dragKnob, model, buttonHalfHeight, letterHeight, panelQuads, panelLit, panelLines, panelActive, letterWidth, buttonsY, panelDigits
 	var aspect f32 = windowWidth / windowHeight
 	var quads []f32
 	var lit []f32
 	var lines []f32
 	var active []f32
+	var digits []f32
 	var halfWidth f32 = buttonWidth()/2.0 - 0.006
 	for i := 0; i < catalog.Count; i++ {
 		var bx f32
@@ -782,15 +854,16 @@ func panelBuild() { global windowWidth, windowHeight, dragKnob, model, buttonHal
 		}
 		var digitWidth f32 = 0.018 / aspect
 		var decimals i32 = catalog.ParamDecimals(model, i)
-		lines = segment.NumberAdd(lines, catalog.ParamValue(model, i), decimals, cx-digitWidth*2.5, cy-0.15, digitWidth, 0.04)
+		digits = segment.NumberAdd(digits, catalog.ParamValue(model, i), decimals, cx-digitWidth*2.5, cy-0.15, digitWidth, 0.04)
 	}
 	panelQuads = quads
 	panelLit = lit
 	panelLines = lines
 	panelActive = active
+	panelDigits = digits
 }
 
-func panelDraw() { global panelChanged, panelQuads, panelLit, panelLines, panelActive
+func panelDraw() { global panelChanged, panelQuads, panelLit, panelLines, panelActive, panelDigits
 	if panelChanged {
 		panelBuild()
 		panelChanged = false
@@ -799,6 +872,7 @@ func panelDraw() { global panelChanged, panelQuads, panelLit, panelLines, panelA
 	overlayDraw(panelLit, gl.TRIANGLES, 0.2, 0.15, 0.1)
 	overlayDraw(panelLines, gl.LINES, 0.75, 0.82, 0.9)
 	overlayDraw(panelActive, gl.LINES, 1.0, 0.6, 0.2)
+	overlayDraw(panelDigits, gl.LINES, 1.0, 0.13, 0.08)
 }
 
 // viewFit centers the camera on the box of points and scales its longest
@@ -892,7 +966,7 @@ func frame() { global audioStepMean, stateX, stateY, stateZ, ring, stepsPerFrame
 	panelDraw()
 }
 
-func main() { global window, windowWidth, windowHeight, ringProgram, embedProgram, overlayProgram, stateX, stateY, stateZ, ring, trailCapacity, model, mapRing, mapCapacity
+func main() { global window, windowWidth, windowHeight, ringProgram, embedProgram, overlayProgram, stateX, stateY, stateZ, ring, trailCapacity, model, mapRing, mapCapacity, settingsDefaults
 	glfw.Init()
 	window = glfw.CreateWindow(f32.i32(windowWidth), f32.i32(windowHeight), "chaosrack-cx")
 	glfw.MakeContextCurrent(window)
@@ -910,6 +984,7 @@ func main() { global window, windowWidth, windowHeight, ringProgram, embedProgra
 	stateX, stateY, stateZ = flow.Start(model)
 	ring = trail.RingMake(trailCapacity)
 	mapRing = trail.RingMake(mapCapacity)
+	settingsDefaults = settingsNow()
 	settingsLoad()
 
 	gl.Enable(gl.BLEND)

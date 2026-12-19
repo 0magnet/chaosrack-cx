@@ -62,8 +62,10 @@ pick `chaosrack` from the Games group of the example list and press Run.
   and the maps. A map is drawn as the newest 12000 points of its orbit,
   120 more a frame, face on, and a change of its parameters starts the
   orbit again.
-- Drag a knob up or down to change its value. A flow's knobs are its step
-  size and its parameters.
+- Drag a knob up or right to raise its value and down or left to lower it,
+  a tenth as fast with Shift held, as in chaosrack. The wheel over a knob
+  steps its last digit, and Ctrl and a click set it back to its default. A
+  flow's knobs are its step size and its parameters.
 - The picture turns about y at 0.3 radians a second, as chaosrack's
   auto-rotate does, except a map, which stays face on. Drag it to turn it
   by hand. F fits the camera to the trail again. The wheel and + and -
