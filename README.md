@@ -6,8 +6,8 @@ Models of [chaosrack](https://github.com/0magnet/chaosrack) in
 Demo: <https://0magnet.github.io/chaosrack-cx/> runs main as soon as the page
 loads. `.github/workflows/pages.yml` builds it from the
 [playground's](https://github.com/skycoin/skycoin-cx-playground) cx host
-`web/cmd/cx` with `-tags cxfx`, pinned at playground commit `f6783ac38bca`,
-and serves it with its loader (`jsfs.js`, `fsbridge.js`, `proc.js`,
+`web/cmd/cx` with `-tags cxfx`, pinned at playground commit `b3879a0bcbe3`
+(skycoin-cx `b02156beafde`), and serves it with its loader (`jsfs.js`, `fsbridge.js`, `proc.js`,
 `wasm_exec.js`), `web/index.html` and the program's sources. cx runs with
 `--enable=file,clock,random,js,graphics`. The deployed `build.txt` names the
 commits and the cx.wasm's sha256.
