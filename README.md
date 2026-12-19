@@ -45,8 +45,9 @@ commits and the cx.wasm's sha256.
   of 1 is GAIN world units, and the camera is fitted at chaosrack's GAIN of
   10, so GAIN past it magnifies the figure. chaosrack's Catmull-Rom
   smoothing between samples is not ported.
-- `main.cx` draws the model through a GLSL cosine colormap read at the
-  age, a coordinate or the speed and faded with age, turns it by dragging,
+- `main.cx` colors the model red to blue along a coordinate, z by default as
+  in chaosrack, or by a GLSL cosine colormap read at the age or the speed
+  and faded with age, turns it by dragging,
   fits the camera to the trail after a switch, and draws the panel as GL
   quads and lines: a button for each model along the top and a knob for
   each parameter of the model along the bottom.
@@ -71,9 +72,9 @@ pick `chaosrack` from the Games group of the example list and press Run.
   2 decibels, 3 the sphere), and DRIVE, how hard the length is pushed into
   the map. A microphone is one channel, so chaosrack's Stereo embedding is
   not here.
-- G turns the gradient the colors follow: the age, x, y or z across the
-  box the camera was fitted to, or the speed against twice its mean. The
-  age always fades the older points.
+- G turns the gradient the colors follow: x, y or z across the box the
+  camera was fitted to, red to blue, or the age or the speed against twice
+  its mean, which fade the older points. It starts at z.
 - R clears the trail.
 - The model and the knobs are kept in the page's localStorage and set
   again on the next run.
