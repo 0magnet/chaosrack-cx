@@ -1,0 +1,86 @@
+// Prints what gpuflow integrates, for tests/gpu-compare.sh to compare with
+// chaosrack's Go. For each flow it prints two runs of shortCount points
+// from the initial condition, the second continuing from the first, as
+// "short model x y z" lines, and then the box of runs of boxCount points,
+// skipping the first, as "box model lowX lowY lowZ highX highY highZ". It
+// runs in the browser, as main.cx does, with --enable=js,graphics.
+package main
+
+import "sys/gl"
+import "sys/glfw"
+import "sys/js"
+import "flow"
+import "gpuflow"
+
+const shortCount i32 = 50
+const boxCount i32 = 20000
+const boxRuns i32 = 10
+
+// pointsRead is the points of the last run, x y z w each, read back from
+// the GPU through sys/js, since sys/gl has no gl.ReadPixels.
+func pointsRead(count i32) (points []f32) {
+	var framebuffer i32
+	var length i32
+	framebuffer, length = gpuflow.PointsFramebuffer()
+	var rows i32 = (count + length - 1) / length
+	gl.BindFramebuffer(gl.FRAMEBUFFER, framebuffer)
+	var sizeArguments []i32
+	sizeArguments = append(sizeArguments, js.ValueOfI32(length*rows*4))
+	var buffer i32
+	var threw bool
+	buffer, threw = js.ConstructorNew(js.PropertyGet(js.Global(), "Float32Array"), sizeArguments)
+	var arguments []i32
+	arguments = append(arguments, js.ValueOfI32(0))
+	arguments = append(arguments, js.ValueOfI32(0))
+	arguments = append(arguments, js.ValueOfI32(length))
+	arguments = append(arguments, js.ValueOfI32(rows))
+	arguments = append(arguments, js.ValueOfI32(gl.RGBA))
+	arguments = append(arguments, js.ValueOfI32(gl.FLOAT))
+	arguments = append(arguments, buffer)
+	var result i32
+	result, threw = js.MethodCall(js.WebglContext(), "readPixels", arguments)
+	if threw {
+		printf("readPixels: %s\n", js.ValueStr(result))
+	}
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	points = js.ValueF32Slice(buffer)
+}
+
+func main() {
+	glfw.Init()
+	var window i32 = glfw.CreateWindow(64, 64, "gpu-compare")
+	glfw.MakeContextCurrent(window)
+	gl.Init()
+	var ok bool
+	var reason str
+	ok, reason = gpuflow.Setup(boxCount)
+	if !ok {
+		printf("gpuflow: %s\n", reason)
+		return
+	}
+	for model := 0; model < flow.Count; model++ {
+		for run := 0; run < 2; run++ {
+			gpuflow.Run(model, shortCount, shortCount, run == 0)
+			var points []f32 = pointsRead(shortCount)
+			for j := 0; j < shortCount; j++ {
+				printf("short %d %f %f %f\n", model, points[j*4], points[j*4+1], points[j*4+2])
+			}
+		}
+		var low []f32 = []f32{1e30, 1e30, 1e30}
+		var high []f32 = []f32{-1e30, -1e30, -1e30}
+		for run := 0; run < boxRuns; run++ {
+			gpuflow.Run(model, boxCount, boxCount, run == 0)
+			if run > 0 {
+				var points []f32 = pointsRead(boxCount)
+				for j := 0; j < boxCount; j++ {
+					for axis := 0; axis < 3; axis++ {
+						low[axis] = f32.min(low[axis], points[j*4+axis])
+						high[axis] = f32.max(high[axis], points[j*4+axis])
+					}
+				}
+			}
+		}
+		printf("box %d %f %f %f %f %f %f\n", model, low[0], low[1], low[2], high[0], high[1], high[2])
+	}
+	printf("GPU COMPARE DONE\n")
+}
