@@ -3,12 +3,11 @@
 // from the initial condition, the second continuing from the first, as
 // "short model x y z" lines, and then the box of runs of boxCount points,
 // skipping the first, as "box model lowX lowY lowZ highX highY highZ". It
-// runs in the browser, as main.cx does, with --enable=js,graphics.
+// runs in the browser, as main.cx does, with --enable=graphics.
 package main
 
 import "sys/gl"
 import "sys/glfw"
-import "sys/js"
 import "flow"
 import "gpuflow"
 
@@ -17,33 +16,18 @@ const boxCount i32 = 20000
 const boxRuns i32 = 10
 
 // pointsRead is the points of the last run, x y z w each, read back from
-// the GPU through sys/js, since sys/gl has no gl.ReadPixels.
+// the GPU with gl.ReadPixels.
 func pointsRead(count i32) (points []f32) {
 	var framebuffer i32
 	var length i32
 	framebuffer, length = gpuflow.PointsFramebuffer()
 	var rows i32 = (count + length - 1) / length
-	gl.BindFramebuffer(gl.FRAMEBUFFER, framebuffer)
-	var sizeArguments []i32
-	sizeArguments = append(sizeArguments, js.ValueOfI32(length*rows*4))
-	var buffer i32
-	var threw bool
-	buffer, threw = js.ConstructorNew(js.PropertyGet(js.Global(), "Float32Array"), sizeArguments)
-	var arguments []i32
-	arguments = append(arguments, js.ValueOfI32(0))
-	arguments = append(arguments, js.ValueOfI32(0))
-	arguments = append(arguments, js.ValueOfI32(length))
-	arguments = append(arguments, js.ValueOfI32(rows))
-	arguments = append(arguments, js.ValueOfI32(gl.RGBA))
-	arguments = append(arguments, js.ValueOfI32(gl.FLOAT))
-	arguments = append(arguments, buffer)
-	var result i32
-	result, threw = js.MethodCall(js.WebglContext(), "readPixels", arguments)
-	if threw {
-		printf("readPixels: %s\n", js.ValueStr(result))
+	for len(points) < length*rows*4 {
+		points = append(points, 0.0)
 	}
+	gl.BindFramebuffer(gl.FRAMEBUFFER, framebuffer)
+	gl.ReadPixels(0, 0, length, rows, gl.RGBA, gl.FLOAT, points)
 	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
-	points = js.ValueF32Slice(buffer)
 }
 
 func main() {
