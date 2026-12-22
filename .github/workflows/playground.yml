@@ -1,0 +1,26 @@
+name: Playground copy
+
+# The playground's examples/games/chaosrack is updated after a push here, so
+# this runs by the day and by hand, not on a push.
+
+on:
+  schedule:
+    - cron: "17 15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: program
+      - uses: actions/checkout@v5
+        with:
+          repository: skycoin/skycoin-cx-playground
+          path: playground
+      - run: program/tests/playground-compare.sh playground
