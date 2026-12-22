@@ -6,8 +6,8 @@ Models of [chaosrack](https://github.com/0magnet/chaosrack) in
 Demo: <https://0magnet.github.io/chaosrack-cx/> runs main as soon as the page
 loads. `.github/workflows/pages.yml` builds it from the
 [playground's](https://github.com/skycoin/skycoin-cx-playground) cx host
-`web/cmd/cx` with `-tags cxfx`, pinned at playground commit `b3879a0bcbe3`
-(skycoin-cx `b02156beafde`), and serves it with its loader (`jsfs.js`, `fsbridge.js`, `proc.js`,
+`web/cmd/cx` with `-tags cxfx`, pinned at playground commit `82e9600d167d`
+(skycoin-cx `5c8c4ee8d047`), and serves it with its loader (`jsfs.js`, `fsbridge.js`, `proc.js`,
 `wasm_exec.js`), `web/index.html` and the program's sources. cx runs with
 `--enable=file,clock,random,js,graphics`. The deployed `build.txt` names the
 commits and the cx.wasm's sha256.
@@ -29,9 +29,9 @@ commits and the cx.wasm's sha256.
   the run from its block's start to another, and the vertex shader of the
   draw reads them with `texelFetch`. The state the next run starts from
   stays on the GPU. A third pass writes the box and the mean step length
-  of the run that the camera is fitted to. It needs WebGL2 with
-  EXT_color_buffer_float, which it asks for through `sys/js` since `sys/gl`
-  has no `gl.GetExtension`.
+  of the run that the camera is fitted to. It needs float color buffers,
+  which `gl.Init` enables in the browser (EXT_color_buffer_float of
+  WebGL2), and it makes no `sys/js` call.
 - `henon` and `clifford` are chaosrack's Hénon and Clifford maps of the
   plane in f64 with its parameters, and `planemap` iterates them by number
   from chaosrack's seed, 200 iterates past the initial condition, starting
@@ -66,9 +66,11 @@ commits and the cx.wasm's sha256.
   model on its own and by dragging, zooms it, fits the camera to the trail
   after a switch, and draws the panel as GL quads and lines: a button for
   each model along the top and a knob for each parameter of the model
-  along the bottom. A flow's run and a map's orbit advance by their steps
-  a frame times the frame's length over a 60 Hz frame, at most 6 after a
-  pause, as chaosrack's frameScale turns the model. A flow's run on the GPU
+  along the bottom. A flow's run advances by its steps a frame times the
+  frame's length over a 60 Hz frame, at most 6 after a pause, as
+  chaosrack's frameScale turns the model. A map adds new iterates for at
+  most 6 ms a frame once its ring is full, as chaosrack's generateMap
+  does (`mapBudgetMS`). A flow's run on the GPU
   advances at most a run a frame, since it starts from a point of the last
   run, so a slow frame loses ground rather than take longer.
 
@@ -84,7 +86,7 @@ pick `chaosrack` from the Games group of the example list and press Run.
   last run started by a run's length a 60 Hz frame, so the figure is
   redrawn by the motion along it. TRAIL is the last knob of each flow,
   from 1000 to 500000 in steps of 1000. A map is drawn as the newest 12000
-  points of its orbit, 120 more a 60 Hz frame, face on, and a change of
+  points of its orbit, as many more a frame as 6 ms allow, face on, and a change of
   its parameters starts the orbit again.
 - Drag a knob up or right to raise its value and down or left to lower it,
   a tenth as fast with Shift held, as in chaosrack. The wheel over a knob
@@ -193,6 +195,46 @@ CX as shipped steps 6 a frame into a ring of 20000.
 CX now holds 60 fps, the display's rate, as shipped and for Takens. The
 matched row is still about 1 fps because its 3000 RK4 steps a frame run in
 the CX interpreter, while chaosrack runs them in Go.
+
+### On the vm executor
+
+Measured on 2026-12-19 on the same machine and Brave, with the cx.wasm of
+playground `82e9600` (skycoin-cx `5c8c4ee8`). Since skycoin-cx `f6fa07df`
+the vm runs the gl, glfw and js calls, so the whole program runs on vm. It
+starts with `--executor=vm`, which refuses a program it cannot lower, and
+`auto` measures the same. Each figure is the median of 3 runs, 5 for
+Thomas and Aizawa, with a 30 s window 10 s after the first frame and the
+load average between 0.9 and 4.6 (6.3 for one Aizawa run).
+
+| Run | fps | Frame median | CPU per frame |
+|---|---|---|---|
+| Lorenz on the CPU, 3000 steps a frame into a ring of 3000, old loop | 1.17 | 867 ms | 857 ms |
+| The same on vm | 13.1 | 83.3 ms | 75.9 ms |
+| The same on auto | 13.1 | 83.3 ms | 76.0 ms |
+| Lorenz on the GPU as shipped, TRAIL 20000 | 60.1 | 16.7 ms | 1.8 ms |
+| Lorenz on the GPU, TRAIL 3000 | 60.1 | 16.7 ms | 1.9 ms |
+| Lorenz on the GPU, TRAIL 200000 | 8.10 | 117 ms | 1.9 ms |
+| Lorenz on the GPU, TRAIL 500000 | 2.63 | 367 ms | 2.1 ms |
+| Thomas on the GPU, TRAIL 200000 | 7.77 | 133 ms | 1.9 ms |
+| Aizawa on the GPU, TRAIL 200000 | 4.83 | 200 ms | 2.0 ms |
+| Hénon, iterates for 6 ms a frame | 60.0 | 16.7 ms | 8.0 ms |
+| Clifford, iterates for 6 ms a frame | 60.1 | 16.7 ms | 8.1 ms |
+
+The vm steps the flow on the CPU about 11 times as fast as the old loop. A
+map's iterate costs about 8 µs, so a fixed 1200 a frame took 12.3 ms of CPU
+and 12000 a frame dropped to 1.6 fps. That is why a map now iterates for a
+time, as chaosrack does, in place of 120 a frame.
+
+Transform feedback does not replace the textures. A prototype captured
+both passes from vertex shaders into buffers, with the rasterizer off, and
+drew the points from the buffer as an attribute. With the same shaders it
+was slower wherever the GPU was the limit: 5.83 against 8.10 fps for
+Lorenz at TRAIL 200000, 1.67 against 2.63 at 500000, 6.97 against 7.77 for
+Thomas and 3.37 against 4.83 for Aizawa. It also took 10 to 18 times the
+CPU per frame, and its first frame came about 2 s later. It was not
+simpler either. `gl.TexImage2D` takes only `[]ui32` data, so the fit moved
+to the CPU through `gl.GetBufferSubData`, and the start of each run is
+read through an attribute with a divisor.
 
 The CX tone is a 220 Hz OscillatorNode in place of getUserMedia, as in the
 playground's browser test. chaosrack takes no microphone, so its page
