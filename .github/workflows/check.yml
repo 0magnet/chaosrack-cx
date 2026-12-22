@@ -1,0 +1,55 @@
+name: Check
+
+# Compares the program with the chaosrack that tests/flowreference/go.mod
+# pins. The daily commit that moves the pin is pushed as a user, so it runs
+# this too, which is what notices a change of chaosrack's models.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The skycoin-cx of the demo's playground commit in pages.yml.
+  CX_COMMIT: 5c8c4ee8d04770e3d4a064fcb477aa259dc5c5ad
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache-dependency-path: tests/flowreference/go.sum
+      - id: cx
+        uses: actions/cache@v4
+        with:
+          path: ~/cx
+          key: cx-${{ runner.os }}-${{ runner.arch }}-${{ env.CX_COMMIT }}
+      - if: steps.cx.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: skycoin/skycoin-cx
+          ref: ${{ env.CX_COMMIT }}
+          path: skycoin-cx
+      - name: Build cx
+        if: steps.cx.outputs.cache-hit != 'true'
+        run: |
+          go -C skycoin-cx build -o ~/cx .
+          rm -rf skycoin-cx
+      - name: Test the generator
+        run: go -C tools vet ./... && go -C tools test ./...
+      - name: The generated files match chaosrack
+        run: go -C tools run ./modelgenerate -check
+      - name: The flows step as chaosrack's
+        if: ${{ !cancelled() }}
+        run: tests/flow-compare.sh ~/cx
+      - name: The maps iterate as chaosrack's
+        if: ${{ !cancelled() }}
+        run: tests/map-compare.sh ~/cx
