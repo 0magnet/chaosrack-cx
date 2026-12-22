@@ -201,3 +201,13 @@ func TestCheck(t *testing.T) {
 		t.Errorf("a file no longer written gave %v, %v", leftover, err)
 	}
 }
+
+func TestCheckOnlyWarnsOfAnOldList(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, portedName), []byte("8 of 97\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := filesCheck(root, map[string][]byte{portedName: []byte("8 of 98\n")}, nil); err != nil {
+		t.Error(err)
+	}
+}
