@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PLAYGROUND_COMMIT: b3879a0bcbe389a6c72aa1de4a48e34c9f95e988
+  PLAYGROUND_COMMIT: 82e9600d167daf7fbe49f80eab9027293b848a30
 
 jobs:
   build-deploy:
