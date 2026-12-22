@@ -37,7 +37,7 @@ commits and the cx.wasm's sha256.
   from chaosrack's seed, 200 iterates past the initial condition, starting
   again where an orbit leaves the bounds.
 - `catalog` is what the model selector offers: each model's name and the
-  parameters its knobs turn, with chaosrack's ranges.
+  parameters its knobs turn, with chaosrack's ranges in `constants.cx`.
 - `trail` keeps the newest points in a ring whose floats go to the GPU as
   they are, drawn as `POINTS` for a map, or as two `LINE_STRIP`s for a
   flow stepped on the CPU, whose shader works out each point's age from
@@ -112,10 +112,33 @@ pick `chaosrack` from the Games group of the example list and press Run.
 - The model and the knobs are kept in the page's localStorage and set
   again on the next run.
 
-The playground keeps a copy in `examples/games/chaosrack`. It needs the cx of
+The playground keeps a copy in `examples/games/chaosrack`, which
+`tests/playground-compare.sh PLAYGROUND` compares with this repository. The
+Playground copy workflow runs it once a day and by hand. The program needs the cx of
 the playground, which is built for js/wasm with the `cxfx` tag and runs
 programs with `--enable=js,graphics`. A desktop cx has no `sys/js`, so only
 the flow packages and their tests run there.
+
+## The models are generated from chaosrack
+
+```
+go -C tools run ./modelgenerate
+```
+
+writes the six packages of the flows and maps, `catalog/constants.cx` with
+their knobs, `gpuflow/field.cx` with the fields in GLSL, and
+[PORTED.md](PORTED.md), which lists the models that are ported and those that
+are not. It reads the Go of the chaosrack that `tests/flowreference/go.mod`
+pins, translates the functions of `pkg/dynamics` from their syntax tree, and
+stops with the file and line at anything it has no form for. `-check` writes
+nothing and fails where a file differs, and `-source DIR` reads another
+chaosrack. The initial conditions, the integrator, `takens` and the polar
+embedding are written by hand.
+
+The Check workflow runs `-check` and the comparisons below, but for the
+GPU's, on every push and pull request. A daily commit moves the pin to the
+newest chaosrack, so a change of a model there fails that commit's run. Run
+the generator, and commit what it writes.
 
 ## The integrator matches chaosrack
 
